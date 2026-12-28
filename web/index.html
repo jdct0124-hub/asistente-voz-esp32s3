@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>Asistente Hogar</title>
+<style>
+/* ---------- tokens ---------- */
+:root{
+  --bg:#0b1220;--bg2:#111a2e;--card:#151f36;--card2:#1b2742;--line:#243252;
+  --tx:#e6ecf7;--mut:#8b9bb8;--ac:#38bdf8;--ac2:#818cf8;--ok:#34d399;--warn:#fbbf24;--err:#f87171;
+  --r:16px;--sh:0 8px 30px rgba(0,0,0,.35);--sbw:236px;
+}
+[data-theme=light]{
+  --bg:#f3f5fa;--bg2:#ffffff;--card:#ffffff;--card2:#eef2f9;--line:#dbe2ee;
+  --tx:#0f172a;--mut:#5b6b85;--ac:#0284c7;--ac2:#6366f1;--ok:#059669;--warn:#d97706;--err:#dc2626;
+  --sh:0 8px 24px rgba(15,23,42,.08);
+}
+*{box-sizing:border-box}
+html,body{margin:0;overflow-x:hidden;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+a{color:var(--ac)}
+h1{font-size:20px;margin:0;letter-spacing:-.2px}h2{font-size:17px;margin:0 0 12px;display:flex;align-items:center;gap:8px}h2 svg{width:18px;height:18px;color:var(--ac)}
+h3{font-size:12px;color:var(--mut);margin:0 0 8px;font-weight:600;text-transform:uppercase;letter-spacing:.6px}
+.mut{color:var(--mut)}.sm{font-size:13px}.xs{font-size:12px}.b{font-weight:700}
+svg.i{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* ---------- layout ---------- */
+.app{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;grid-template-areas:"top" "main" "nav";min-height:100dvh}
+.app>*{min-width:0}.card,.grid>*{min-width:0}
+.top{grid-area:top}main{grid-area:main}nav{grid-area:nav}
+.top{display:flex;align-items:center;gap:12px;padding:10px 16px;min-width:0;background:var(--bg2);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,var(--ac),var(--ac2));display:grid;place-items:center;color:#fff;flex:none;box-shadow:0 6px 18px color-mix(in srgb,var(--ac) 35%,transparent)}
+.logo svg{width:22px;height:22px}
+.pills{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center;min-width:0}
+@media(max-width:640px){.top .sub{display:none}.pill .t{display:none}.pill{padding:6px 7px}h1{font-size:17px}}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:var(--card2);font-size:12px;color:var(--mut);white-space:nowrap}
+.pill svg{width:14px;height:14px}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--mut);flex:none}
+.pill.ok i{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 25%,transparent)}.pill.err i{background:var(--err)}.pill.warn i{background:var(--warn)}
+.ibtn{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--mut);background:var(--card2)}
+.ibtn:hover{color:var(--tx)}
+main{padding:16px;max-width:1100px;width:100%;margin:0 auto;min-width:0}
+nav{display:flex;background:var(--bg2);border-top:1px solid var(--line);position:sticky;bottom:0;z-index:5;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1 1 0;min-width:0;padding:10px 4px 8px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--mut);font-size:11px;border-radius:10px;transition:background .15s,color .15s}
+nav button svg{width:22px;height:22px}
+nav button.on{color:var(--ac)}
+#navToggle{display:none}
+@media(min-width:900px){
+  .app{grid-template-columns:var(--sbw) minmax(0,1fr);grid-template-rows:auto 1fr;grid-template-areas:"top top" "nav main";transition:grid-template-columns .2s}
+  .app.col{--sbw:72px}
+  nav{flex-direction:column;border-top:0;border-right:1px solid var(--line);position:sticky;top:59px;height:calc(100dvh - 59px);padding:12px;gap:4px;justify-content:flex-start;overflow:hidden}
+  nav button{flex:none;flex-direction:row;justify-content:flex-start;gap:12px;padding:10px 12px;font-size:14px;white-space:nowrap}
+  nav button:hover{background:var(--card2)}
+  nav button.on{background:color-mix(in srgb,var(--ac) 14%,transparent)}
+  .app.col nav button{justify-content:center;padding:12px 0}
+  .app.col nav .lbl{display:none}
+  #navToggle{display:flex;margin-top:auto;color:var(--mut)}
+  #navToggle svg{transition:transform .2s}
+  .app.col #navToggle svg{transform:rotate(180deg)}
+  main{padding:24px 28px}
+}
+.view{display:none;animation:fade .25s ease}.view.on{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.ph{display:flex;align-items:center;gap:10px;margin-bottom:14px}.ph h1{font-size:22px}
+/* ---------- cards ---------- */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:var(--sh)}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.g3{grid-template-columns:repeat(auto-fill,minmax(270px,1fr))}
+.stat{display:flex;gap:12px;align-items:center}
+.stat .ic{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--ac) 14%,transparent);color:var(--ac);flex:none}
+.stat .v{font-size:19px;font-weight:700;line-height:1.1}
+.row{display:flex;align-items:center;gap:10px}
+.row.wrap{flex-wrap:wrap}.sp{margin-left:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 16px;border-radius:12px;background:var(--card2);color:var(--tx);font-weight:600;transition:transform .1s,background .2s,filter .2s}
+.btn svg{width:17px;height:17px}
+.btn:hover{filter:brightness(1.08)}.btn:active{transform:scale(.97)}
+.btn.p{background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff}
+.btn.d{background:var(--err);color:#fff}
+.btn.s{padding:6px 12px;font-size:13px;border-radius:9px}.btn.s svg{width:15px;height:15px}
+.btn.ic{padding:8px;border-radius:9px}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.w{width:100%}
+input[type=text],input[type=password],input[type=number],select{width:100%;padding:11px 12px;border-radius:11px;border:1px solid var(--line);background:var(--bg2);color:var(--tx);outline:none}
+input:focus,select:focus{border-color:var(--ac)}
+label.f{display:block;margin:12px 0 6px;font-size:13px;color:var(--mut)}
+.chk{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;margin-bottom:8px;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--ac);flex:none}
+.chk.dis{opacity:.5;cursor:default}
+.msg{margin-top:12px;padding:10px 12px;border-radius:10px;font-size:14px;background:var(--card2);display:flex;gap:8px;align-items:flex-start}
+.msg svg{width:16px;height:16px;flex:none;margin-top:2px}
+.msg.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.msg.err{background:color-mix(in srgb,var(--err) 18%,transparent);color:var(--err)}
+.msg.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+/* switch */
+.sw{position:relative;width:46px;height:26px;border-radius:13px;background:var(--line);transition:.2s;flex:none;cursor:pointer}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.sw.on{background:var(--ok)}.sw.on::after{left:23px}
+/* slider */
+input[type=range]{width:100%;accent-color:var(--ac);height:28px}
+/* ---------- assistant ---------- */
+.mic{position:relative;width:120px;height:120px;margin:8px auto;display:grid;place-items:center}
+.mic .ring{position:absolute;inset:0;border-radius:50%;border:2px solid var(--ac);opacity:0}
+.mic .core{width:84px;height:84px;border-radius:50%;background:linear-gradient(135deg,var(--ac),var(--ac2));display:grid;place-items:center;color:#fff;box-shadow:0 10px 30px color-mix(in srgb,var(--ac) 40%,transparent);transition:.3s;cursor:pointer}
+.mic .core svg{width:36px;height:36px}
+.mic.recording .core,.mic.listening .core{background:linear-gradient(135deg,var(--ok),#14b8a6)}
+.mic.thinking .core,.mic.executing .core{background:linear-gradient(135deg,var(--warn),#f97316)}
+.mic.error .core{background:var(--err)}.mic.ok .core{background:linear-gradient(135deg,#a855f7,var(--ac2))}
+.mic.off .core{background:var(--line);box-shadow:none}
+.mic.recording .ring,.mic.listening .ring{animation:pulse 1.4s ease-out infinite}
+.mic.recording .ring:nth-child(2),.mic.listening .ring:nth-child(2){animation-delay:.7s}
+.mic.thinking .core,.mic.executing .core{animation:spin 1.2s linear infinite}
+@keyframes pulse{0%{transform:scale(.8);opacity:.8}100%{transform:scale(1.35);opacity:0}}
+@keyframes spin{to{filter:hue-rotate(40deg)}}
+.flow{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin:12px 0}
+.flow span{padding:5px 10px;border-radius:999px;background:var(--card2);font-size:12px;color:var(--mut);transition:.2s}
+.flow span.on{background:var(--ac);color:#fff}
+.flow span.done{color:var(--ok)}
+.vu{height:12px;border-radius:6px;background:var(--bg2);border:1px solid var(--line);position:relative;overflow:hidden}
+.vu i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok),var(--warn));transition:width .12s}
+.vu b{position:absolute;top:0;bottom:0;width:2px;background:var(--err)}
+.hist{list-style:none;margin:0;padding:0}
+.hist li{padding:10px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start}
+.hist li:first-child{border-top:0}
+.hist li svg{width:18px;height:18px;margin-top:2px}
+.lastq{display:flex;gap:10px;align-items:flex-start;font-size:17px}.lastq svg{width:22px;height:22px;color:var(--ac);flex:none;margin-top:3px}
+/* ---------- devices ---------- */
+.dev{display:flex;flex-direction:column;gap:12px}
+.ico{width:42px;height:42px;border-radius:12px;background:var(--card2);display:grid;place-items:center;color:var(--mut);flex:none;transition:.25s}
+.ico svg{width:22px;height:22px}
+.ico.on{color:var(--ac);background:color-mix(in srgb,var(--ac) 16%,transparent)}
+.ico.tint{color:#fff}
+.st{font-size:13px;color:var(--mut);display:flex;align-items:center;gap:6px}
+.st::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mut)}
+.st.on{color:var(--ok)}.st.on::before{background:var(--ok)}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:7px;background:var(--card2);font-size:11px;color:var(--mut)}
+.chip svg{width:12px;height:12px}
+/* color picker */
+.cp{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--bg2)}
+.cp .cur{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.cp .cur i{width:34px;height:34px;border-radius:9px;border:1px solid rgba(255,255,255,.15);box-shadow:inset 0 0 0 1px rgba(0,0,0,.2)}
+.pal{display:grid;grid-template-columns:repeat(auto-fill,minmax(28px,1fr));gap:6px}
+.swatch{aspect-ratio:1;border-radius:50%;border:2px solid transparent;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25);transition:transform .1s}
+.swatch:hover{transform:scale(1.12)}
+.swatch.on{border-color:#fff;box-shadow:0 0 0 2px var(--ac)}
+.hue{-webkit-appearance:none;appearance:none;height:14px;border-radius:7px;background:linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00);outline:none;margin:6px 0}
+.hue::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:#fff;border:2px solid #0008;cursor:pointer}
+.hue::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#fff;border:2px solid #0008;cursor:pointer}
+.rgbn{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;align-items:end}
+.rgbn .act{grid-column:1/-1;justify-content:flex-end}
+.rgbn label{font-size:11px;color:var(--mut);display:block;margin-bottom:3px}
+.rgbn input{padding:7px 8px;border-radius:8px}
+input[type=color]{width:38px;height:34px;border:0;background:none;padding:0;cursor:pointer;border-radius:8px}
+details.cust summary{cursor:pointer;font-size:13px;color:var(--mut);margin:8px 0 6px;list-style:none;display:flex;align-items:center;gap:6px}
+details.cust summary svg{width:14px;height:14px;transition:transform .2s}
+details.cust[open] summary svg{transform:rotate(90deg)}
+/* ---------- modal ---------- */
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center;z-index:20;padding:0;backdrop-filter:blur(2px)}
+.ov.on{display:flex}
+.md{background:var(--bg2);width:100%;max-width:520px;max-height:92dvh;overflow:auto;border-radius:20px 20px 0 0;padding:20px;animation:up .25s ease}
+@media(min-width:600px){.ov{align-items:center;padding:20px}.md{border-radius:20px}}
+@keyframes up{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}
+.steps{display:flex;gap:6px;margin-bottom:14px}.steps i{flex:1;height:4px;border-radius:2px;background:var(--line)}.steps i.on{background:var(--ac)}
+.tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.tgrid button{padding:14px 8px;border-radius:12px;background:var(--card2);display:flex;flex-direction:column;align-items:center;gap:8px;border:2px solid transparent;color:var(--tx);font-size:13px}
+.tgrid button svg{width:26px;height:26px;color:var(--ac)}
+.tgrid button.on{border-color:var(--ac)}
+.gp{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.gp label{width:110px;flex:none;font-size:13px;color:var(--mut)}
+.net{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.net:first-child{border-top:0}
+.net .ico{width:36px;height:36px;border-radius:10px}
+.sig{display:flex;align-items:flex-end;gap:2px;height:16px;width:22px}.sig i{flex:1;background:var(--line);border-radius:1px}.sig i.on{background:var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;text-align:left;border-top:1px solid var(--line)}th{color:var(--mut);font-weight:600}
+.tag{font-size:11px;padding:2px 6px;border-radius:5px;background:var(--card2)}
+.tag.ok{color:var(--ok)}.tag.no{color:var(--err)}.tag.sys{color:var(--warn)}
+.banner{background:linear-gradient(135deg,color-mix(in srgb,var(--warn) 25%,transparent),transparent);border:1px solid var(--warn);border-radius:var(--r);padding:12px 16px;margin-bottom:12px;display:flex;gap:10px;align-items:flex-start}
+.banner svg{width:20px;height:20px;color:var(--warn);flex:none}
+.empty{text-align:center;padding:40px 20px;color:var(--mut)}.empty svg{width:48px;height:48px;color:var(--line);margin-bottom:8px}
+</style>
+</head>
+<body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v9a2 2 0 0 1-2 2h-4v-6h-6v6H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-led" viewBox="0 0 24 24"><path d="M8 10a4 4 0 0 1 8 0v4H8z"/><path d="M7 14h10M10 14v7M14 14v5"/></symbol>
+  <symbol id="i-rgb" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c1.2 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 2-1.8h1.5A4.5 4.5 0 0 0 21 10.5C21 6.4 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.3"/><circle cx="10.5" cy="7" r="1.3"/><circle cx="15" cy="7.5" r="1.3"/></symbol>
+  <symbol id="i-strip" viewBox="0 0 24 24"><rect x="2" y="9" width="20" height="6" rx="2"/><circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="10" cy="12" r="1.2" fill="currentColor"/><circle cx="14" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-fan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M12 9.5C12 5 14 3 16 3.5s2 3-1 5.5M14.5 12c4.5 0 6.5 2 6 4s-3 2-5.5-1M12 14.5c0 4.5-2 6.5-4 6s-2-3 1-5.5M9.5 12C5 12 3 10 3.5 8s3-2 5.5 1"/></symbol>
+  <symbol id="i-blind" viewBox="0 0 24 24"><path d="M4 3h16M5 3v4h14V3M5 9h14M5 13h14M5 17h14M12 17v4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a14 14 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+  <symbol id="i-chevr" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+  <symbol id="i-okc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></symbol>
+  <symbol id="i-xc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 0 0 .4-9A7 7 0 0 0 4.3 12 3.5 3.5 0 0 0 6 19z"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2L3 14h8l-1 8 10-12h-8z"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+  <symbol id="i-act" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="i-rot" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></symbol>
+  <symbol id="i-msg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M10.9 12.1L21 2M15 8l3 3M18 5l3 3"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></symbol>
+  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19.1 4.9a10 10 0 0 1 0 14.2M4.9 19.1a10 10 0 0 1 0-14.2"/></symbol>
+  <symbol id="i-dir" viewBox="0 0 24 24"><path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+  <symbol id="i-pal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></symbol>
+</svg>
+<div class="app" id="app">
+  <header class="top">
+    <div class="logo"><svg class="i"><use href="#i-home"/></svg></div>
+    <div style="min-width:0"><h1>Asistente Hogar</h1><div class="xs mut sub">ESP32-S3 · cerebro de la casa · v3</div></div>
+    <div class="pills">
+      <span class="pill" id="pWifi"><i></i>WiFi</span>
+      <span class="pill" id="pWit"><i></i>wit.ai</span>
+      <span class="pill" id="pAs"><i></i>Asistente</span>
+      <button class="ibtn" id="theme" title="Cambiar tema"><svg class="i"><use href="#i-sun"/></svg></button>
+    </div>
+  </header>
+
+  <nav id="nav">
+    <button data-v="panel" class="on" title="Panel"><svg class="i"><use href="#i-grid"/></svg><span class="lbl">Panel</span></button>
+    <button data-v="asis" title="Asistente"><svg class="i"><use href="#i-mic"/></svg><span class="lbl">Asistente</span></button>
+    <button data-v="devs" title="Dispositivos"><svg class="i"><use href="#i-bulb"/></svg><span class="lbl">Dispositivos</span></button>
+    <button data-v="conf" title="Ajustes"><svg class="i"><use href="#i-gear"/></svg><span class="lbl">Ajustes</span></button>
+    <button id="navToggle" title="Contraer / expandir"><svg class="i"><use href="#i-chev"/></svg><span class="lbl">Contraer</span></button>
+  </nav>
+
+  <main>
+  <!-- ================= PANEL ================= -->
+  <section class="view on" id="v-panel">
+    <div class="banner" id="portalBanner" style="display:none"><svg class="i"><use href="#i-alert"/></svg><div>
+      <b>Modo configuración.</b> La placa aún no está en tu red WiFi. Ve a <a href="#" data-go="conf">Ajustes → WiFi</a>, elige tu red y escribe la contraseña.</div>
+    </div>
+    <div class="grid" style="grid-template-columns:1fr">
+      <div class="card" style="text-align:center">
+        <div class="mic off" id="micA"><i class="ring"></i><i class="ring"></i><div class="core" id="micBtnA"><svg class="i"><use href="#i-mic"/></svg></div></div>
+        <div class="b" id="asTitleA">—</div>
+        <div class="sm mut" id="asSubA"></div>
+        <button class="btn p" style="margin-top:14px" id="talkA"><svg class="i"><use href="#i-mic"/></svg>Hablar ahora</button>
+      </div>
+    </div>
+    <div class="grid g2" style="margin-top:12px">
+      <div class="card stat"><div class="ic"><svg class="i"><use href="#i-cpu"/></svg></div><div><h3>ESP32-S3</h3><div class="v" id="sUp">—</div><div class="xs mut" id="sMem"></div></div></div>
+      <div class="card stat"><div class="ic"><svg class="i"><use href="#i-wifi"/></svg></div><div><h3>WiFi</h3><div class="v" id="sWifi">—</div><div class="xs mut" id="sWifi2"></div></div></div>
+      <div class="card stat"><div class="ic"><svg class="i"><use href="#i-cloud"/></svg></div><div><h3>wit.ai</h3><div class="v" id="sWit">—</div><div class="xs mut" id="sWit2"></div></div></div>
+      <div class="card stat"><div class="ic"><svg class="i"><use href="#i-bulb"/></svg></div><div><h3>Dispositivos</h3><div class="v" id="sDev">—</div><div class="xs mut" id="sDev2"></div></div></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-msg"/></svg>Último comando</h2>
+      <div id="lastCmd" class="mut">Todavía no has dicho nada.</div>
+    </div>
+    <div style="margin-top:12px" id="quickWrap">
+      <h3>Control rápido</h3>
+      <div class="grid g3" id="quick"></div>
+    </div>
+  </section>
+
+  <!-- ================= ASISTENTE ================= -->
+  <section class="view" id="v-asis">
+    <div class="card" style="text-align:center">
+      <div class="mic off" id="micB"><i class="ring"></i><i class="ring"></i><div class="core" id="micBtnB"><svg class="i"><use href="#i-mic"/></svg></div></div>
+      <div class="b" style="font-size:18px" id="asTitleB">—</div>
+      <div class="sm mut" id="asSubB"></div>
+      <div class="flow" id="flow"><span>Voz</span><span>wit.ai</span><span>Texto</span><span>Interpretación</span><span>Dispositivo</span><span>Acción</span></div>
+      <div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap">
+        <button class="btn p" id="talkB"><svg class="i"><use href="#i-mic"/></svg>Hablar ahora</button>
+      </div>
+      <div class="xs mut" style="margin-top:10px" id="wakeHint"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-send"/></svg>Probar un comando escribiendo</h2>
+      <div class="row"><input type="text" id="cmdText" placeholder='Ej: "prende la sala al 70 y apaga el motor"'><button class="btn p" id="cmdSend">Ejecutar</button></div>
+      <div id="cmdOut"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-clock"/></svg>Historial</h2>
+      <ul class="hist" id="hist"><li class="mut">Sin comandos todavía.</li></ul>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-act"/></svg>Micrófono</h2>
+      <div class="xs mut">Nivel de sonido — la marca roja es el umbral que dispara la grabación.</div>
+      <div class="vu" style="margin:8px 0"><i id="vu"></i><b id="vuMark"></b></div>
+      <div class="xs mut" id="vuNum"></div>
+      <div class="row wrap" style="margin-top:10px">
+        <button class="btn" id="recBtn"><svg class="i"><use href="#i-rec"/></svg>Grabar 5 s y escuchar</button>
+        <button class="btn" id="recal"><svg class="i"><use href="#i-refresh"/></svg>Recalibrar ruido</button>
+      </div>
+      <div id="audioWrap" style="display:none;margin-top:10px">
+        <div class="xs mut" id="audioInfo"></div>
+        <audio id="au" controls preload="none" style="width:100%;margin-top:6px"></audio>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= DISPOSITIVOS ================= -->
+  <section class="view" id="v-devs">
+    <div class="ph">
+      <h1>Dispositivos</h1>
+      <span class="chip sp" id="pwmChip"></span>
+      <button class="btn p" id="addDev"><svg class="i"><use href="#i-plus"/></svg>Agregar</button>
+    </div>
+    <div class="grid g3" id="devList"></div>
+    <div class="card empty" id="devEmpty" style="display:none">
+      <svg class="i"><use href="#i-bulb"/></svg><div class="b" style="color:var(--tx)">Aún no hay dispositivos</div><span class="sm">Pulsa <b>Agregar</b> para conectar tu primer LED, bombillo, tira RGB, motor o cortina.</span>
+    </div>
+  </section>
+
+  <!-- ================= AJUSTES ================= -->
+  <section class="view" id="v-conf">
+    <div class="card">
+      <h2><svg class="i"><use href="#i-wifi"/></svg>WiFi</h2>
+      <div id="wifiNow"></div>
+      <div class="row wrap" style="margin-top:10px">
+        <button class="btn" id="scan"><svg class="i"><use href="#i-radio"/></svg>Escanear redes</button>
+        <button class="btn" id="wifiOff"><svg class="i"><use href="#i-refresh"/></svg>Cambiar de red</button>
+      </div>
+      <div id="netList" style="margin-top:8px"></div>
+      <div id="wifiMsg"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-cloud"/></svg>wit.ai</h2>
+      <div class="sm mut">Voz a texto. Crea una app en <a href="https://wit.ai" target="_blank">wit.ai</a> en español y copia el <b>Server Access Token</b>.</div>
+      <label class="f">Server Access Token</label>
+      <div class="row"><input type="password" id="witTok" autocomplete="off" placeholder="(sin cambios)"><button class="btn ic" id="witEye" title="Ver"><svg class="i"><use href="#i-eye"/></svg></button></div>
+      <div class="xs mut" id="witHint"></div>
+      <label class="f">Idioma de la app en wit.ai</label>
+      <select id="witLang"><option value="es">Español</option><option value="en">Inglés</option><option value="pt">Portugués</option></select>
+      <div class="xs mut" style="margin-top:4px">El idioma se define al crear la app en wit.ai; aquí solo se anota. El motor de comandos entiende español.</div>
+      <div class="row wrap" style="margin-top:12px"><button class="btn p" id="witSave">Guardar</button><button class="btn" id="witTest">Probar conexión</button></div>
+      <div id="witMsg"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-key"/></svg>Palabra de activación</h2>
+      <label class="chk"><input type="radio" name="wm" value="offline" id="wmOff"><div><b class="row" style="gap:6px"><svg class="i" style="width:16px;height:16px;color:var(--warn)"><use href="#i-zap"/></svg>Offline — «<span id="wmOffWord">Jarvis</span>»</b><div class="xs mut">Detectada en la propia placa con ESP-SR (WakeNet). Sin internet, sin cuotas, responde al instante. Solo la orden que sigue va a wit.ai. <span id="srState"></span></div></div></label>
+      <label class="chk"><input type="radio" name="wm" value="online" id="wmOn"><div><b class="row" style="gap:6px"><svg class="i" style="width:16px;height:16px;color:var(--ac)"><use href="#i-cloud"/></svg>Online — palabra personalizada</b><div class="xs mut">La palabra la reconoce wit.ai junto con la orden («casita, enciende la sala»). Cualquier palabra en español, pero cada activación gasta una petición.</div></div></label>
+      <label class="chk"><input type="radio" name="wm" value="none" id="wmNone"><div><b class="row" style="gap:6px"><svg class="i" style="width:16px;height:16px;color:var(--mut)"><use href="#i-x"/></svg>Sin palabra de activación</b><div class="xs mut">Cualquier frase que oiga se interpreta como orden.</div></div></label>
+      <div id="wakeSensWrap"><label class="f">Sensibilidad de la palabra de activación</label>
+        <select id="wakeSens"><option value="2">Alta — recomendada con acento español (umbral 0,55)</option><option value="1">Normal — la del modelo (0,64)</option><option value="0">Baja — si se activa sola (0,80)</option></select>
+        <div class="xs mut" style="margin-top:4px">Pronúnciala como en inglés («YAR-vis», «jai-i-es-pi»), clara y a menos de 2 m. Cuando el LED esté cyan tienes 6 s para la orden; si repites la palabra, la espera se reinicia.</div></div>
+      <div id="wakeCustom"><label class="f">Palabra personalizada (modo online)</label><input type="text" id="wake" autocapitalize="off"></div>
+      <button class="btn p" style="margin-top:12px" id="voiceSave">Guardar</button>
+      <div id="voiceMsg"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-radio"/></svg>MQTT (opcional)</h2>
+      <div class="sm mut">Publica el estado de cada dispositivo en Adafruit IO (<code>usuario/feeds/nombre-del-dispositivo</code>).</div>
+      <label class="f">Usuario</label><input type="text" id="aioUser" autocapitalize="off">
+      <label class="f">Active Key</label><input type="password" id="aioKey" placeholder="(sin cambios)">
+      <button class="btn p" style="margin-top:12px" id="aioSave">Guardar</button>
+      <div id="aioMsg"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-cpu"/></svg>Sistema</h2>
+      <div class="sm" id="sysInfo"></div>
+      <details style="margin-top:10px"><summary class="sm mut" style="cursor:pointer">Mapa de GPIO del ESP32-S3</summary><div style="overflow:auto;margin-top:8px"><table id="gpioTable"></table></div></details>
+      <div class="row wrap" style="margin-top:12px"><button class="btn d" id="restart"><svg class="i"><use href="#i-rot"/></svg>Reiniciar placa</button></div>
+    </div>
+  </section>
+  </main>
+</div>
+
+<!-- ================= MODALES ================= -->
+<div class="ov" id="ovDev"><div class="md">
+  <div class="row"><h2 id="wzTitle" style="margin:0">Agregar dispositivo</h2><button class="btn ic sp" id="wzClose"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="steps" style="margin-top:12px"><i class="on"></i><i></i><i></i><i></i></div>
+  <div id="wzBody"></div>
+  <div id="wzMsg"></div>
+  <div class="row" style="margin-top:16px"><button class="btn" id="wzBack">Atrás</button><button class="btn p sp" id="wzNext">Siguiente</button></div>
+</div></div>
+
+<div class="ov" id="ovPass"><div class="md">
+  <h2 id="passTitle">Conectar</h2>
+  <label class="f">Contraseña</label>
+  <div class="row"><input type="password" id="passIn" autocomplete="off"><button class="btn ic" id="passEye" title="Ver"><svg class="i"><use href="#i-eye"/></svg></button></div>
+  <div class="xs mut">Pulsa el ojo para comprobar que no hay espacios de más.</div>
+  <div class="row" style="margin-top:16px"><button class="btn" id="passCancel">Cancelar</button><button class="btn p sp" id="passOk">Conectar</button></div>
+</div></div>
+
+<div class="ov" id="ovConfirm"><div class="md">
+  <h2 id="cfTitle">¿Seguro?</h2><div class="sm mut" id="cfText"></div>
+  <div class="row" style="margin-top:16px"><button class="btn" id="cfNo">Cancelar</button><button class="btn d sp" id="cfYes"><svg class="i"><use href="#i-trash"/></svg>Eliminar</button></div>
+</div></div>
+
+<script>
+/* ============================================================ utilidades */
+const $=s=>document.getElementById(s), $$=s=>document.querySelectorAll(s);
+const api=(p,m='GET',b)=>fetch('/api'+p,{method:m,headers:b?{'Content-Type':'application/json'}:{},body:b?JSON.stringify(b):undefined}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok&&!j.error)j.error='HTTP '+r.status;return j;});
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const I=(n,cls='i')=>`<svg class="${cls}"><use href="#i-${n}"/></svg>`;
+const msg=(el,t,k='')=>{el.innerHTML=t?`<div class="msg ${k}">${k==='ok'?I('okc'):k==='err'?I('xc'):k==='warn'?I('alert'):''}<span>${t}</span></div>`:'';};
+const CAP={power:1,brightness:2,color:4,speed:8,direction:16,position:32};
+const CAPN={1:'Encendido / apagado',2:'Brillo',4:'Color',8:'Velocidad',16:'Dirección',32:'Posición'};
+const ICON={led:'led',bulb:'bulb',rgb:'rgb',strip:'strip',motor:'fan',curtain:'blind',custom:'sliders'};
+/* Paleta: mismos nombres que entiende la voz (colors.h). */
+const PRESETS=[
+ ['Rojo',255,0,0],['Carmesí',220,20,60],['Coral',255,100,70],['Salmón',250,128,114],['Naranja',255,90,0],['Ámbar',255,150,0],['Dorado',255,170,0],['Amarillo',255,200,0],['Durazno',255,180,120],
+ ['Lima',180,255,0],['Verde',0,255,0],['Verde claro',144,238,144],['Verde oscuro',0,100,0],['Esmeralda',0,200,120],['Menta',120,255,190],['Oliva',128,160,0],['Turquesa',0,210,190],['Cian',0,255,255],
+ ['Celeste',100,180,255],['Azul cielo',135,206,235],['Azul eléctrico',0,120,255],['Azul',0,0,255],['Azul marino',0,0,128],['Índigo',75,0,180],['Violeta',140,0,255],['Morado',128,0,255],['Púrpura',128,0,128],
+ ['Lila',200,160,255],['Lavanda',180,170,255],['Magenta',255,0,255],['Fucsia',255,0,150],['Rosa fuerte',255,20,147],['Rosa',255,105,180],['Rosa claro',255,182,193],
+ ['Blanco',255,255,255],['Blanco cálido',255,190,120],['Blanco neutro',255,235,200],['Blanco frío',200,220,255],['Marfil',255,250,220]];
+const hex=(r,g,b)=>'#'+[r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('');
+const unhex=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+const colorName=(r,g,b)=>{let best='Personalizado',bd=1e9;for(const[n,R,G,B]of PRESETS){const d=(r-R)**2+(g-G)**2+(b-B)**2;if(d<bd){bd=d;best=n;}}return bd<1200?best:'Personalizado';};
+const hsv2rgb=(h,s,v)=>{const f=(n,k=(n+h/60)%6)=>v-v*s*Math.max(Math.min(k,4-k,1),0);return[f(5),f(3),f(1)].map(x=>Math.round(x*255));};
+const rgb2hue=(r,g,b)=>{r/=255;g/=255;b/=255;const M=Math.max(r,g,b),m=Math.min(r,g,b),d=M-m;if(!d)return 0;let h=M===r?((g-b)/d)%6:M===g?(b-r)/d+2:(r-g)/d+4;return Math.round(((h*60)+360)%360);};
+const fmtUp=s=>s<3600?Math.floor(s/60)+' min':s<86400?Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min':Math.floor(s/86400)+' d '+Math.floor(s%86400/3600)+' h';
+const sigBars=p=>`<span class="sig" title="${p}%">${[25,50,75,100].map((t,i)=>`<i style="height:${25+i*25}%" class="${p>=t-12?'on':''}"></i>`).join('')}</span>`;
+
+/* ============================================================ tema */
+function applyTheme(t){document.documentElement.dataset.theme=t;$('theme').innerHTML=I(t==='dark'?'sun':'moon');}
+applyTheme(localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark'));
+$('theme').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';applyTheme(t);localStorage.setItem('theme',t);};
+
+/* ============================================================ navegación + barra lateral */
+let view='panel';
+function go(v){if(!$('v-'+v))v='panel';view=v;if(location.hash!=='#'+v)history.replaceState(null,'','#'+v);$$('#nav button[data-v]').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$$('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));if(v==='devs')loadDevices();if(v==='conf')loadSettings();if(v==='panel')loadDevices();}
+$$('#nav button[data-v]').forEach(b=>b.onclick=()=>go(b.dataset.v));
+document.addEventListener('click',e=>{const a=e.target.closest('[data-go]');if(a){e.preventDefault();go(a.dataset.go);}});
+if(localStorage.getItem('sb')==='1')$('app').classList.add('col');
+$('navToggle').onclick=()=>{const c=$('app').classList.toggle('col');localStorage.setItem('sb',c?'1':'0');};
+
+/* ============================================================ estado (polling 1 s) */
+const AS={off:['Asistente apagado','Necesita WiFi y el token de wit.ai'],idle:['Estoy listo para escucharte','Di la palabra de activación y tu orden'],recording:['Escuchando…','Habla ahora'],listening:['Te escucho, dime la orden','Tienes unos segundos'],thinking:['Procesando comando…','Enviando el audio a wit.ai'],executing:['Ejecutando…','Interpretando y aplicando'],ok:['Comando ejecutado','Listo'],error:['No se entendió','Mira el historial para ver qué escuchó']};
+const FLOWSTEP={off:-1,idle:0,recording:0,listening:0,thinking:1,executing:3,ok:5,error:2};
+let st=null,devs=[],lastHistKey='';
+async function poll(){
+  try{st=await api('/status');}catch(e){return;}
+  const w=st.wifi,a=st.assistant;
+  const pw=$('pWifi');pw.className='pill '+(w.connected?'ok':'err');pw.innerHTML='<i></i>'+I('wifi')+'<span class="t">'+(w.connected?esc(w.ssid)+' '+w.pct+'%':'Sin WiFi')+'</span>';
+  $('pWit').className='pill '+(a.witConfigured?'ok':'warn');$('pWit').innerHTML='<i></i>'+I('cloud')+'<span class="t">wit.ai</span>';
+  $('pAs').className='pill '+(a.state==='off'?'warn':a.state==='error'?'err':'ok');$('pAs').innerHTML='<i></i>'+I('mic')+'<span class="t">'+AS[a.state][0].split('…')[0].slice(0,18)+'</span>';
+  $('portalBanner').style.display=w.mode==='portal'?'flex':'none';
+  for(const k of['A','B']){$('mic'+k).className='mic '+a.state;$('asTitle'+k).textContent=AS[a.state][0];$('asSub'+k).textContent=AS[a.state][1];}
+  const step=FLOWSTEP[a.state]??0;$$('#flow span').forEach((s,i)=>{s.className=i<step?'done':i===step?'on':'';});
+  const ww=a.wakeMode==='offline'?a.wakeOffline:a.wake;
+  $('wakeHint').textContent=a.wakeMode==='none'?'Sin palabra de activación: cualquier frase se interpreta como orden.':
+    a.wakeMode==='offline'?`Di «${ww}» (se detecta en la placa, sin internet), espera el tono cyan y dicta la orden. También puedes encadenar: «${ww}, enciende la sala y apaga el motor».`:
+    `Palabra de activación «${ww}» (vía wit.ai). Ej: «${ww}, enciende la sala».`;
+  $('sUp').textContent=fmtUp(st.uptime);$('sMem').textContent='RAM libre '+Math.round(st.heap/1024)+' KB · PSRAM '+Math.round(st.psram/1024)+' KB';
+  $('sWifi').textContent=w.connected?w.pct+'%':(w.mode==='portal'?'Portal':'—');$('sWifi2').textContent=w.connected?esc(w.ssid)+' · '+w.ip:(w.mode==='portal'?'Red "'+w.apSsid+'"':'Desconectado');
+  $('sWit').innerHTML=a.witConfigured?'<span style="color:var(--ok)">Listo</span>':'<span style="color:var(--err)">Sin token</span>';$('sWit2').textContent=a.witConfigured?'Token configurado':'Falta el token';
+  $('sDev').textContent=st.devices.on+' / '+st.devices.total;$('sDev2').textContent='activos / configurados · PWM '+st.devices.pwmUsed+'/'+st.devices.pwmMax;
+  $('pwmChip').innerHTML=I('act')+'PWM '+st.devices.pwmUsed+'/'+st.devices.pwmMax;
+  const tope=Math.max(a.umbral*4,1000);$('vu').style.width=Math.min(100,a.nivel*100/tope)+'%';$('vuMark').style.left=Math.min(100,a.umbral*100/tope)+'%';
+  $('vuNum').textContent=`nivel ${a.nivel} · umbral ${a.umbral} · ruido de fondo ${a.ruido}`+(a.pico?` · pico última grabación ${a.pico}/32767`+(a.pico<3000?' (muy bajo)':a.pico>30000?' (satura)':' (bueno)'):'');
+  if(a.audioBytes>0){$('audioWrap').style.display='block';$('audioInfo').textContent='Última grabación: '+a.audioSec.toFixed(1)+' s. Esto es exactamente lo que oye la placa.';}
+  const h=st.history||[];const key=h.length?h[0].texto+h[0].hace:'';
+  if(h.length){const r=h[0];$('lastCmd').innerHTML=`<div class="lastq">${I('mic')}<span>“${esc(r.texto)}”</span></div>
+    <div class="grid g2" style="margin-top:10px"><div><div class="xs mut">Texto reconocido</div>${esc(r.texto)}</div>
+    <div><div class="xs mut">Interpretación</div>Dispositivo → <b>${esc(r.dispositivo||'?')}</b><br>Acción → <b>${esc(r.intencion||'?')}</b>${r.parametro?'<br>Parámetro → <b>'+esc(r.parametro)+'</b>':''}</div></div>
+    <div class="msg ${r.ok?'ok':'err'}" style="margin-top:10px">${I(r.ok?'okc':'xc')}<span>${r.ok?'Comando ejecutado':esc(r.mensaje)}</span></div>`;}
+  if(key!==lastHistKey){lastHistKey=key;$('hist').innerHTML=h.length?h.map(r=>`<li><span style="color:var(--${r.ok?'ok':'err'})">${I(r.ok?'okc':'xc')}</span><div><div>“${esc(r.texto)}”</div><div class="xs mut">${esc(r.mensaje)} · ${r.origen}</div></div><span class="xs mut">hace ${r.hace<60?r.hace+' s':Math.floor(r.hace/60)+' min'}</span></li>`).join(''):'<li class="mut">Sin comandos todavía.</li>';
+    if(view==='devs'||view==='panel')loadDevices();}
+}
+setInterval(poll,1000);poll();
+
+/* ============================================================ asistente */
+async function talk(){if(!st||st.assistant.state==='off'){go('conf');return;}await api('/assistant/listen','POST');}
+$('talkA').onclick=$('talkB').onclick=$('micBtnA').onclick=$('micBtnB').onclick=talk;
+$('cmdSend').onclick=async()=>{const t=$('cmdText').value.trim();if(!t)return;msg($('cmdOut'),'Ejecutando…');const r=await api('/assistant/command','POST',{text:t});
+  msg($('cmdOut'),esc(r.mensaje||r.error),r.ok?'ok':'err');loadDevices();};
+$('cmdText').onkeydown=e=>{if(e.key==='Enter')$('cmdSend').click();};
+$('recBtn').onclick=async function(){this.disabled=true;let t=5;this.textContent='Grabando… habla ('+t+')';const iv=setInterval(()=>{t--;this.textContent=t>0?'Grabando… habla ('+t+')':'Procesando…';},1000);
+  await api('/assistant/record','POST');setTimeout(()=>{clearInterval(iv);this.disabled=false;this.innerHTML=I('rec')+'Grabar 5 s y escuchar';const au=$('au');au.src='/audio.wav?t='+Date.now();au.load();$('audioWrap').style.display='block';},8500);};
+$('recal').onclick=()=>api('/assistant/recalibrate','POST');
+
+/* ============================================================ dispositivos */
+let gpioInfo=null;
+async function loadGpio(){gpioInfo=await api('/gpio');}
+async function loadDevices(){devs=await api('/devices');if(!Array.isArray(devs))devs=[];renderDevices();renderQuick();}
+function stateText(d){const s=d.state;if(d.type==='curtain')return s.moving?'Moviéndose…':s.pos>0?`Abierta ${s.pos}%`:'Cerrada';return s.on?'Encendido':'Apagado';}
+function devIcon(d){const s=d.state,on=s.on||(d.type==='curtain'&&s.pos>0);
+  if((d.caps&CAP.color)&&on)return`<div class="ico tint" style="background:${hex(s.r,s.g,s.b)};box-shadow:0 4px 14px ${hex(s.r,s.g,s.b)}66">${I(ICON[d.type]||'sliders')}</div>`;
+  return`<div class="ico ${on?'on':''}">${I(ICON[d.type]||'sliders')}</div>`;}
+function colorHtml(d){const s=d.state,id=d.id,cur=hex(s.r,s.g,s.b),hue=rgb2hue(s.r,s.g,s.b);
+  return`<div class="cp">
+    <div class="cur"><i style="background:${cur}"></i><div><div class="b sm">${colorName(s.r,s.g,s.b)}</div><div class="xs mut">RGB ${s.r}, ${s.g}, ${s.b} · ${cur}</div></div></div>
+    <div class="pal">${PRESETS.map(([n,r,g,b])=>`<span class="swatch ${r===s.r&&g===s.g&&b===s.b?'on':''}" title="${n}" style="background:${hex(r,g,b)}" onclick="setState(${id},{r:${r},g:${g},b:${b}})"></span>`).join('')}</div>
+    <details class="cust"><summary>${I('chevr')}Color personalizado</summary>
+      <input type="range" class="hue" min="0" max="359" value="${hue}" oninput="const[r,g,b]=hsv2rgb(+this.value,1,1);$('cpv${id}').style.background=hex(r,g,b);$('cr${id}').value=r;$('cg${id}').value=g;$('cb${id}').value=b" onchange="const[r,g,b]=hsv2rgb(+this.value,1,1);setState(${id},{r,g,b})">
+      <div class="rgbn"><div><label>R</label><input type="number" min="0" max="255" id="cr${id}" value="${s.r}"></div><div><label>G</label><input type="number" min="0" max="255" id="cg${id}" value="${s.g}"></div><div><label>B</label><input type="number" min="0" max="255" id="cb${id}" value="${s.b}"></div>
+        <div class="row act" style="gap:6px"><input type="color" id="cpv${id}" value="${cur}" onchange="const[r,g,b]=unhex(this.value);setState(${id},{r,g,b})" title="Selector del navegador"><button class="btn s p" onclick="setState(${id},{r:+$('cr${id}').value,g:+$('cg${id}').value,b:+$('cb${id}').value})">Aplicar</button></div></div>
+    </details></div>`;}
+function ctlHtml(d){const s=d.state,c=d.caps,id=d.id;let h='';
+  if(c&CAP.brightness)h+=`<div><div class="row xs mut"><span>Brillo</span><span class="sp" id="bv${id}">${s.bri}%</span></div><input type="range" min="0" max="100" value="${s.bri}" oninput="$('bv${id}').textContent=this.value+'%'" onchange="setState(${id},{bri:+this.value})"></div>`;
+  if(c&CAP.color)h+=colorHtml(d);
+  if(c&CAP.position)h+=`<div><div class="row xs mut"><span>Posición</span><span class="sp" id="pv${id}">${s.pos}%</span></div><input type="range" min="0" max="100" value="${s.pos}" oninput="$('pv${id}').textContent=this.value+'%'" onchange="setState(${id},{pos:+this.value})"><div class="row" style="gap:6px"><button class="btn s" onclick="setState(${id},{pos:100})">${I('open')}Abrir</button><button class="btn s" onclick="setState(${id},{stop:true})">${I('stop')}Detener</button><button class="btn s" onclick="setState(${id},{pos:0})">${I('close')}Cerrar</button></div></div>`;
+  if(c&CAP.speed)h+=`<div><div class="row xs mut"><span>Velocidad</span><span class="sp" id="sv${id}">${s.spd}%</span></div><input type="range" min="0" max="100" value="${s.spd}" oninput="$('sv${id}').textContent=this.value+'%'" onchange="setState(${id},{spd:+this.value})"></div>`;
+  if(c&CAP.direction)h+=`<div class="row"><span class="xs mut">Dirección</span><button class="btn s sp" onclick="setState(${id},{dir:${!s.dir}})">${I('dir')}${s.dir?'Reversa':'Adelante'}</button></div>`;
+  return h;}
+function renderDevices(){const L=$('devList');$('devEmpty').style.display=devs.length?'none':'block';
+  L.innerHTML=devs.map(d=>`<div class="card dev"><div class="row">${devIcon(d)}<div><div class="b">${esc(d.name)}</div><div class="st ${d.state.on?'on':''}">${stateText(d)}</div></div>
+    ${(d.caps&CAP.power)||d.type==='curtain'?`<div class="sw sp ${d.state.on?'on':''}" onclick="setState(${d.id},{on:${!d.state.on}})"></div>`:''}</div>
+    ${ctlHtml(d)}
+    <div class="row xs mut"><span class="chip">${I('cpu')}GPIO ${d.pins.join(', ')}</span><button class="btn s sp" onclick="editDev(${d.id})">${I('sliders')}Configurar</button><button class="btn s ic" title="Eliminar" onclick="delDev(${d.id})">${I('trash')}</button></div></div>`).join('');}
+function renderQuick(){$('quickWrap').style.display=devs.length?'block':'none';$('quick').innerHTML=devs.map(d=>`<div class="card row">${devIcon(d)}<div><div class="b">${esc(d.name)}</div><div class="xs mut">${stateText(d)}${d.caps&CAP.color?' · '+colorName(d.state.r,d.state.g,d.state.b):''}</div></div><div class="sw sp ${d.state.on?'on':''}" onclick="setState(${d.id},{on:${!d.state.on}})"></div></div>`).join('');}
+async function setState(id,body){const r=await api('/devices/'+id+'/state','POST',body);if(r.error)alert(r.error);loadDevices();}
+
+/* ---- asistente de alta/edición ---- */
+let wz={step:0,d:null,editId:0};
+function openWizard(dev){wz={step:0,editId:dev?dev.id:0,d:dev?{name:dev.name,type:dev.type,caps:dev.caps,pins:[...dev.pins],invert:dev.invert}:{name:'',type:'',caps:0,pins:[],invert:false}};
+  $('wzTitle').textContent=dev?'Configurar '+dev.name:'Agregar dispositivo';$('ovDev').classList.add('on');renderWz();}
+$('addDev').onclick=async()=>{await loadGpio();openWizard(null);};
+async function editDev(id){await loadGpio();openWizard(devs.find(d=>d.id===id));}
+$('wzClose').onclick=()=>$('ovDev').classList.remove('on');
+function typeInfo(){return gpioInfo.types.find(t=>t.key===wz.d.type);}
+function pinUsedBy(p){const g=gpioInfo.pins.find(x=>x.pin===p);return g&&g.usado&&g.devId!==wz.editId?g:null;}
+function renderWz(){const B=$('wzBody');msg($('wzMsg'),'');$$('.steps i').forEach((i,k)=>i.classList.toggle('on',k<=wz.step));$('wzBack').style.visibility=wz.step?'visible':'hidden';$('wzNext').textContent=wz.step===3?'Guardar':'Siguiente';
+  if(wz.step===0){B.innerHTML=`<h3>¿Qué dispositivo quieres agregar?</h3><div class="tgrid">${gpioInfo.types.map(t=>`<button class="${wz.d.type===t.key?'on':''}" data-t="${t.key}">${I(ICON[t.key]||'sliders')}${t.label}</button>`).join('')}</div>`;
+    $$('#wzBody button').forEach(b=>b.onclick=()=>{wz.d.type=b.dataset.t;wz.d.caps=typeInfo().capsDefault;wz.d.pins=[];renderWz();});}
+  else if(wz.step===1){B.innerHTML=`<h3>Nombre</h3><input type="text" id="wzName" placeholder="Ej: Luz sala" value="${esc(wz.d.name)}" maxlength="23" autocapitalize="off"><div class="xs mut" style="margin-top:6px">Es el nombre que dirás por voz: «enciende la <b>luz sala</b>». Corto y distinto de los demás.</div>`;setTimeout(()=>$('wzName').focus(),50);}
+  else if(wz.step===2){const t=typeInfo();B.innerHTML=`<h3>Capacidades</h3>`+[1,2,4,8,16,32].map(c=>{const ok=t.capsAllowed&c;return`<label class="chk ${ok?'':'dis'}"><input type="checkbox" data-c="${c}" ${wz.d.caps&c?'checked':''} ${ok?'':'disabled'}>${CAPN[c]}${!ok?'<span class="xs mut sp">no aplica</span>':''}</label>`;}).join('')+`<label class="chk" style="margin-top:14px"><input type="checkbox" id="wzInv" ${wz.d.invert?'checked':''}>Salida invertida (relés activos en bajo)</label><div class="xs mut">Brillo, velocidad y color usan PWM: el ESP32-S3 tiene ${gpioInfo.pwmMax} canales y hay ${gpioInfo.pwmUsed} en uso.</div>`;
+    $$('#wzBody input[data-c]').forEach(i=>i.onchange=()=>{wz.d.caps=i.checked?wz.d.caps|+i.dataset.c:wz.d.caps&~+i.dataset.c;});$('wzInv').onchange=e=>wz.d.invert=e.target.checked;}
+  else{const t=typeInfo();const n=wz.d.type==='custom'?4:t.nPins;
+    const opts=sel=>gpioInfo.pins.map(g=>{const u=pinUsedBy(g.pin);const dis=g.clase>=2||u;const lab=`GPIO ${g.pin}`+(u?` — ocupado: ${u.usado} (${u.rol})`:g.clase===3?` — reservado: ${g.nota}`:g.clase===2?` — sistema: ${g.nota}`:g.clase===1?` — ${g.nota}`:' — disponible');return`<option value="${g.pin}" ${dis?'disabled':''} ${sel===g.pin?'selected':''}>${lab}</option>`;}).join('');
+    B.innerHTML=`<h3>GPIO</h3>`+Array.from({length:n},(_,i)=>`<div class="gp"><label>${t.roles[i]||'pin '+(i+1)}${wz.d.type==='custom'&&i>0?' (opcional)':''}</label><select data-i="${i}"><option value="-1">— elegir —</option>${opts(wz.d.pins[i])}</select></div>`).join('')+`<div class="xs mut">Los pines ocupados, reservados o del sistema aparecen deshabilitados con el motivo. Se liberan solos al eliminar el dispositivo que los usa.</div>`;
+    $$('#wzBody select').forEach(s=>s.onchange=()=>{wz.d.pins[+s.dataset.i]=+s.value;});}
+}
+$('wzBack').onclick=()=>{if(wz.step>0){wz.step--;renderWz();}};
+$('wzNext').onclick=async()=>{
+  if(wz.step===0&&!wz.d.type)return msg($('wzMsg'),'Elige un tipo','err');
+  if(wz.step===1){wz.d.name=$('wzName').value.trim();if(!wz.d.name)return msg($('wzMsg'),'Escribe un nombre','err');}
+  if(wz.step===2&&!wz.d.caps)return msg($('wzMsg'),'Elige al menos una capacidad','err');
+  if(wz.step<3){wz.step++;renderWz();return;}
+  const body={name:wz.d.name,type:wz.d.type,caps:wz.d.caps,pins:wz.d.pins.map(p=>p??-1),invert:wz.d.invert};
+  $('wzNext').disabled=true;const r=wz.editId?await api('/devices/'+wz.editId,'PUT',body):await api('/devices','POST',body);$('wzNext').disabled=false;
+  if(r.error)return msg($('wzMsg'),esc(r.error),'err');
+  $('ovDev').classList.remove('on');loadDevices();};
+function delDev(id){const d=devs.find(x=>x.id===id);$('cfTitle').textContent=`¿Eliminar “${d.name}”?`;$('cfText').textContent=`Sus GPIO (${d.pins.join(', ')}) quedarán libres para otros dispositivos.`;$('ovConfirm').classList.add('on');
+  $('cfYes').onclick=async()=>{await api('/devices/'+id,'DELETE');$('ovConfirm').classList.remove('on');loadDevices();};}
+$('cfNo').onclick=()=>$('ovConfirm').classList.remove('on');
+
+/* ============================================================ ajustes */
+async function loadSettings(){const s=await api('/settings');$('witHint').textContent=s.witConfigured?'Token guardado (termina en '+s.witHint+'). Déjalo vacío para conservarlo.':'Sin token: el asistente no puede transcribir.';
+  $('witLang').value=s.witLang||'es';$('wake').value=s.wake;$('aioUser').value=s.aioUser||'';
+  (document.querySelector(`input[name=wm][value=${s.wakeMode||'offline'}]`)||$('wmOff')).checked=true;
+  $('wmOffWord').textContent=s.wakeOffline||'Jarvis';$('wmOff').disabled=!s.srReady;
+  $('srState').textContent=s.srReady?'Modelo cargado.':'Modelo no disponible (falta la partición "model" o srmodels.bin).';
+  $('wakeCustom').style.display=(s.wakeMode||'offline')==='online'?'block':'none';
+  $('wakeSensWrap').style.display=(s.wakeMode||'offline')==='offline'?'block':'none';
+  $('wakeSens').value=String(s.wakeSens??2);
+  document.querySelectorAll('input[name=wm]').forEach(r=>r.onchange=()=>{$('wakeCustom').style.display=r.value==='online'?'block':'none';$('wakeSensWrap').style.display=r.value==='offline'?'block':'none';});
+  renderWifiNow();loadGpio().then(renderGpioTable);
+  $('sysInfo').innerHTML=st?`Firmware v${st.fw} · RAM libre ${Math.round(st.heap/1024)} KB · PSRAM libre ${Math.round(st.psram/1024)} KB · encendido hace ${fmtUp(st.uptime)}<br>Acceso: <b>http://${st.wifi.host}</b> o <b>http://${st.wifi.ip}</b>`:'';}
+function renderWifiNow(){if(!st)return;const w=st.wifi;$('wifiNow').innerHTML=w.connected?`<div class="row"><span class="pill ok"><i></i>Conectado</span><span class="b">${esc(w.ssid)}</span>${sigBars(w.pct)}</div><div class="sm mut" style="margin-top:6px">IP ${w.ip} · ${w.host} · señal ${w.pct}% (${w.rssi} dBm)</div>`:
+  `<div class="row"><span class="pill err"><i></i>Sin conexión</span></div>${w.lastFail?`<div class="msg err">${I('xc')}<span>Último intento: ${esc(w.lastFail)}</span></div>`:''}`;}
+$('witEye').onclick=()=>{const i=$('witTok');i.type=i.type==='password'?'text':'password';};
+$('witSave').onclick=async()=>{const r=await api('/settings','PUT',{wit:$('witTok').value,witLang:$('witLang').value});msg($('witMsg'),r.ok?'Guardado':esc(r.error),r.ok?'ok':'err');$('witTok').value='';loadSettings();};
+$('witTest').onclick=async()=>{msg($('witMsg'),'Probando…');const r=await api('/wit/test','POST');msg($('witMsg'),(r.ok?'wit.ai conectado — ':'Error de conexión — ')+esc(r.msg),r.ok?'ok':'err');};
+$('voiceSave').onclick=async()=>{const wm=(document.querySelector('input[name=wm]:checked')||{}).value||'offline';const r=await api('/settings','PUT',{wake:$('wake').value,wakeMode:wm,wakeSens:+$('wakeSens').value});msg($('voiceMsg'),r.ok?'Guardado':esc(r.error),r.ok?'ok':'err');};
+$('aioSave').onclick=async()=>{const r=await api('/settings','PUT',{aioUser:$('aioUser').value,aioKey:$('aioKey').value});msg($('aioMsg'),r.ok?'Guardado':esc(r.error),r.ok?'ok':'err');$('aioKey').value='';};
+$('restart').onclick=()=>{if(confirm('¿Reiniciar la placa?'))api('/system/restart','POST');};
+
+/* ---- wifi ---- */
+let scanT=null;
+$('scan').onclick=async function(){this.disabled=true;this.innerHTML=I('refresh')+'Buscando…';$('netList').innerHTML='';await api('/wifi/scan?start=1');
+  const tick=async()=>{const r=await api('/wifi/scan');if(r.scanning){scanT=setTimeout(tick,700);return;}this.disabled=false;this.innerHTML=I('radio')+'Escanear redes';
+    const nets=(r.networks||[]).sort((a,b)=>b.rssi-a.rssi);$('netList').innerHTML=nets.length?nets.map(n=>`<div class="net"><div class="ico ${n.actual?'on':''}">${I(n.sec==='abierta'?'wifi':'lock')}</div><div style="flex:1"><div class="b">${esc(n.ssid)}${n.actual?' <span class="tag ok">actual</span>':''}</div><div class="xs mut">${n.sec} · canal ${n.chan}</div></div>${sigBars(n.pct)}<span class="xs mut" style="width:36px">${n.pct}%</span><button class="btn s p" onclick='askPass(${JSON.stringify(n.ssid)},${n.sec==="abierta"})'>Conectar</button></div>`).join(''):`<div class="msg">${I('alert')}<span>No se encontraron redes de 2.4 GHz.</span></div>`;};
+  scanT=setTimeout(tick,1500);};
+function askPass(ssid,open){if(open)return connectWifi(ssid,'');$('passTitle').textContent='Conectar a '+ssid;$('passIn').value='';$('ovPass').classList.add('on');setTimeout(()=>$('passIn').focus(),50);$('passOk').onclick=()=>{$('ovPass').classList.remove('on');connectWifi(ssid,$('passIn').value);};}
+$('passCancel').onclick=()=>$('ovPass').classList.remove('on');$('passEye').onclick=()=>{const i=$('passIn');i.type=i.type==='password'?'text':'password';};
+$('passIn').onkeydown=e=>{if(e.key==='Enter')$('passOk').click();};
+async function connectWifi(ssid,pass){const r=await api('/wifi/connect','POST',{ssid,pass});if(r.error)return msg($('wifiMsg'),esc(r.error),'err');
+  msg($('wifiMsg'),`Probando la red «${esc(ssid)}»… puede tardar hasta 45 s.${st&&st.wifi.connected?' Si estás en la red actual, perderás la conexión con la placa hasta que termine.':''}`,'warn');
+  const tick=async()=>{const t=await api('/wifi/test').catch(()=>({state:'connecting'}));
+    if(t.state==='connected')msg($('wifiMsg'),esc(t.msg)+' Vuelve a tu WiFi normal y abre <b>http://vozagente.local</b>.','ok');
+    else if(t.state==='failed')msg($('wifiMsg'),esc(t.msg),'err');
+    else setTimeout(tick,1500);};setTimeout(tick,1500);}
+$('wifiOff').onclick=()=>{if(confirm('La placa olvidará la red actual, se reiniciará y abrirá el WiFi "Asistente-Voz" para configurar otra. ¿Continuar?'))api('/wifi/disconnect','POST').then(()=>msg($('wifiMsg'),'Reiniciando en modo configuración. Conéctate al WiFi "Asistente-Voz".','warn'));};
+function renderGpioTable(){if(!gpioInfo)return;const cl=['ok','warn','sys','no'],tx=['disponible','con nota','sistema','reservado'];
+  $('gpioTable').innerHTML='<tr><th>GPIO</th><th>Estado</th><th>Detalle</th></tr>'+gpioInfo.pins.map(g=>`<tr><td>${g.pin}</td><td><span class="tag ${g.usado?'no':cl[g.clase]}">${g.usado?'en uso':tx[g.clase]}</span></td><td class="mut">${g.usado?esc(g.usado)+' ('+g.rol+')':esc(g.nota)}</td></tr>`).join('');}
+
+/* ============================================================ inicio */
+loadGpio();loadDevices();
+if(location.hash.length>1)go(location.hash.slice(1));
+window.onhashchange=()=>{const v=location.hash.slice(1);if(v&&v!==view)go(v);};
+</script>
+</body>
+</html>

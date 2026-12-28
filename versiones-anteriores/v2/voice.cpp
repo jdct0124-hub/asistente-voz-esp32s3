@@ -1,0 +1,375 @@
+// ============================================================================
+//  voice.cpp - Pipeline de voz (heredado de la v1, ahora en una tarea)
+// ============================================================================
+#include "voice.h"
+#include "config.h"
+#include "settings.h"
+#include "text_utils.h"
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include "driver/i2s.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+
+namespace {
+
+struct VoiceMsg { char text[200]; bool manual; };
+
+QueueHandle_t colaTexto, colaResultado;
+TaskHandle_t  tarea = nullptr;
+volatile VoiceState estado = VS_OFF;
+volatile bool enabled = false;
+volatile bool flagListen = false, flagRecord = false, flagMicTest = false, flagRecal = false;
+
+uint8_t *audioBuf = nullptr;
+const size_t AUDIO_BUF_BYTES = (size_t)(SAMPLE_RATE * MAX_UTTERANCE_S) * 2;
+volatile size_t ultimoAudioBytes = 0;
+uint32_t protegidoHasta = 0;
+
+// --- VAD adaptativo ---
+uint32_t nivelRuido = 0, umbralVoz = VAD_MIN_THRESHOLD, umbralSilencio = VAD_MIN_THRESHOLD / 2;
+volatile uint32_t nivelActual = 0;
+uint32_t energiaDisparo = 0;
+size_t   muestrasVoz = 0;
+int32_t  picoGrabacion = 0, picoCrudo = 0;
+String   ultimoOido;
+uint32_t ultimoCiclo = 0;
+
+// --- pre-buffer ---
+const size_t PREROLL_SAMPLES = (size_t)SAMPLE_RATE * PREROLL_MS / 1000;
+int16_t preroll[PREROLL_SAMPLES];
+size_t  prerollPos = 0; bool prerollLleno = false;
+
+void setEstado(VoiceState e) {
+  estado = e;
+#if RGB_LED_PIN >= 0
+  uint8_t r = 0, g = 0, b = 0;
+  switch (e) {
+    case VS_OFF:       r = 20; g = 8;  b = 0;  break;   // ambar tenue: sin red/token
+    case VS_IDLE:      r = 0;  g = 0;  b = 6;  break;
+    case VS_RECORDING: r = 0;  g = 40; b = 0;  break;
+    case VS_LISTENING: r = 0;  g = 40; b = 40; break;
+    case VS_THINKING:  r = 45; g = 20; b = 0;  break;
+    case VS_EXECUTING: r = 45; g = 20; b = 0;  break;
+    case VS_OK:        r = 30; g = 0;  b = 45; break;
+    case VS_ERROR:     r = 50; g = 0;  b = 0;  break;
+  }
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  rgbLedWrite(RGB_LED_PIN, r, g, b);
+#else
+  neopixelWrite(RGB_LED_PIN, r, g, b);
+#endif
+#endif
+}
+
+bool i2sInit() {
+  i2s_config_t c = {
+    .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_RX),
+    .sample_rate = SAMPLE_RATE,
+    .bits_per_sample = I2S_BITS_PER_SAMPLE_32BIT,
+    .channel_format = I2S_CHANNEL_FMT_ONLY_LEFT,
+    .communication_format = I2S_COMM_FORMAT_STAND_I2S,
+    .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
+    .dma_buf_count = 8, .dma_buf_len = 256,
+    .use_apll = false, .tx_desc_auto_clear = false, .fixed_mclk = 0
+  };
+  i2s_pin_config_t pins = { .bck_io_num = I2S_BCLK, .ws_io_num = I2S_WS,
+                            .data_out_num = I2S_PIN_NO_CHANGE, .data_in_num = I2S_DIN };
+  if (i2s_driver_install(I2S_PORT, &c, 0, NULL) != ESP_OK) return false;
+  if (i2s_set_pin(I2S_PORT, &pins) != ESP_OK) return false;
+  i2s_zero_dma_buffer(I2S_PORT);
+  return true;
+}
+
+int readSamples16(int16_t *dst, int maxSamples) {
+  static int32_t raw[256];
+  static float dcIn = 0, dcOut = 0;
+  int toRead = maxSamples < 256 ? maxSamples : 256;
+  size_t bytesRead = 0;
+  i2s_read(I2S_PORT, raw, toRead * sizeof(int32_t), &bytesRead, portMAX_DELAY);
+  int n = bytesRead / sizeof(int32_t);
+  picoCrudo = 0;
+  for (int i = 0; i < n; i++) {
+    float x = (float)(raw[i] >> 16);
+    if (abs((int32_t)x) > picoCrudo) picoCrudo = abs((int32_t)x);
+    float y = x - dcIn + 0.995f * dcOut;                  // quita el offset DC
+    dcIn = x; dcOut = y;
+    int32_t v = (int32_t)(y * MIC_GAIN);
+    dst[i] = (int16_t)constrain(v, -32768, 32767);
+  }
+  return n;
+}
+
+uint32_t energia(const int16_t *b, int n) {
+  if (n <= 0) return 0;
+  uint32_t s = 0; for (int i = 0; i < n; i++) s += abs(b[i]);
+  return s / n;
+}
+
+void prerollPush(const int16_t *src, int n) {
+  for (int i = 0; i < n; i++) { preroll[prerollPos] = src[i]; if (++prerollPos >= PREROLL_SAMPLES) { prerollPos = 0; prerollLleno = true; } }
+}
+size_t prerollDump(int16_t *dst, size_t maxS) {
+  size_t disp = prerollLleno ? PREROLL_SAMPLES : prerollPos; if (disp > maxS) disp = maxS;
+  size_t ini = prerollLleno ? prerollPos : 0;
+  for (size_t i = 0; i < disp; i++) dst[i] = preroll[(ini + (PREROLL_SAMPLES - disp) + i) % PREROLL_SAMPLES];
+  prerollPos = 0; prerollLleno = false;
+  return disp;
+}
+
+void actualizarUmbrales() {
+  umbralVoz = max((uint32_t)VAD_MIN_THRESHOLD, nivelRuido * VAD_FACTOR);
+  umbralSilencio = max((uint32_t)VAD_MIN_THRESHOLD / 2, nivelRuido * VAD_SILENCE_FACTOR);
+}
+
+void calibrarRuido(uint32_t ms) {
+  int16_t chunk[256];
+  uint32_t t0 = millis();
+  while (millis() - t0 < 250) readSamples16(chunk, 256);
+  uint64_t suma = 0; uint32_t bloques = 0; t0 = millis();
+  while (millis() - t0 < ms) { int n = readSamples16(chunk, 256); if (n > 0) { suma += energia(chunk, n); bloques++; } }
+  nivelRuido = bloques ? suma / bloques : 0;
+  actualizarUmbrales();
+  Serial.printf("[voz] ruido de fondo %u -> dispara sobre %u\n", nivelRuido, umbralVoz);
+}
+
+// Devuelve 1 = voz detectada, 2 = peticion manual (listen/record), 0 = timeout.
+int waitForVoice(uint32_t timeoutMs) {
+  int16_t chunk[256];
+  uint32_t t0 = millis(); int seguidos = 0;
+  while (timeoutMs == 0 || millis() - t0 < timeoutMs) {
+    if (!enabled) { vTaskDelay(pdMS_TO_TICKS(200)); continue; }
+    if (flagListen || flagRecord) return 2;
+    if (flagMicTest || flagRecal) return 0;
+    int n = readSamples16(chunk, 256);
+    if (n == 0) continue;
+    prerollPush(chunk, n);
+    uint32_t e = energia(chunk, n);
+    nivelActual = e;
+    if (protegidoHasta && millis() < protegidoHasta) continue;
+    if (e > umbralVoz) { if (++seguidos >= VAD_BLOQUES_VOZ) { energiaDisparo = e; return 1; } }
+    else { seguidos = 0; nivelRuido = (nivelRuido * 15 + e) / 16; actualizarUmbrales(); }
+  }
+  return 0;
+}
+
+size_t recordUtterance(bool manual) {
+  size_t maxS = AUDIO_BUF_BYTES / 2;
+  int16_t *out = (int16_t *)audioBuf;
+  size_t done = prerollDump(out, maxS);
+  const size_t minS = manual ? maxS : (size_t)SAMPLE_RATE * MIN_UTTERANCE_MS / 1000;
+  const size_t corte = (size_t)SAMPLE_RATE * SILENCE_STOP_MS / 1000;
+  size_t silencio = 0; muestrasVoz = 0; picoGrabacion = 0;
+  while (done < maxS) {
+    int want = min((int)(maxS - done), 256);
+    int n = readSamples16(out + done, want);
+    if (n <= 0) break;
+    uint32_t e = energia(out + done, n);
+    silencio = e < umbralSilencio ? silencio + n : 0;
+    if (e > umbralVoz) muestrasVoz += n;
+    for (int i = 0; i < n; i++) { int32_t a = abs(out[done + i]); if (a > picoGrabacion) picoGrabacion = a; }
+    nivelActual = e;
+    done += n;
+    if (done > minS && silencio > corte) break;
+  }
+  ultimoAudioBytes = done * 2;
+  return done * 2;
+}
+
+String extractLastText(const String &r) {
+  int idx = r.lastIndexOf("\"text\""); if (idx < 0) return "";
+  int colon = r.indexOf(':', idx); int q1 = r.indexOf('"', colon + 1); if (q1 < 0) return "";
+  int q2 = r.indexOf('"', q1 + 1);
+  while (q2 > 0 && r.charAt(q2 - 1) == '\\') q2 = r.indexOf('"', q2 + 1);
+  return q2 < 0 ? "" : r.substring(q1 + 1, q2);
+}
+
+String transcribe(const uint8_t *pcm, size_t bytes) {
+  if (cfg.witToken.length() == 0) { Serial.println("[voz] falta token wit.ai"); return ""; }
+  if (WiFi.status() != WL_CONNECTED) { Serial.println("[voz] sin conexion WiFi"); return ""; }
+
+  // Diagnostico: mbedTLS necesita ~50 KB de RAM INTERNA contigua para el
+  // handshake; si no la hay, connect() falla con HTTP -1 sin mas explicacion.
+  Serial.printf("[voz] heap libre %u, bloque interno mayor %u, pila libre tarea %u\n",
+                ESP.getFreeHeap(),
+                heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                uxTaskGetStackHighWaterMark(NULL));
+  WiFiClientSecure witClient;
+  witClient.setInsecure();
+  witClient.setTimeout(15);
+
+  HTTPClient witHttp;
+  witHttp.setTimeout(15000);
+
+  if (!witHttp.begin(witClient, "api.wit.ai", 443, "/speech?v=20240401", true)) {
+    Serial.println("[voz] no se pudo iniciar HTTPS con api.wit.ai");
+    return "";
+  }
+
+  witHttp.addHeader("Authorization", "Bearer " + cfg.witToken);
+  witHttp.addHeader("Content-Type", "audio/raw;encoding=signed-integer;bits=16;rate=16000;endian=little");
+
+  uint32_t t0 = millis();
+  String text = "";
+  int code = witHttp.POST((uint8_t *)pcm, bytes);
+  if (code == 200) {
+    text = extractLastText(witHttp.getString());
+  } else if (code < 0) {
+    char err[100] = "";
+    witClient.lastError(err, sizeof(err));
+    Serial.printf("[voz] wit.ai error HTTP %d: %s | TLS: %s\n", code, witHttp.errorToString(code).c_str(), err);
+  } else {
+    String resp = witHttp.getString();
+    Serial.printf("[voz] wit.ai HTTP %d: %s\n", code, resp.substring(0, 80).c_str());
+  }
+  witHttp.end();
+  witClient.stop();
+
+  Serial.printf("[voz] %.1f s de audio -> wit.ai en %lu ms: \"%s\"\n", bytes / 2.0f / SAMPLE_RATE, millis() - t0, text.c_str());
+  return text;
+}
+
+// Graba + transcribe. Devuelve "" si se descarto por ruido.
+String capturar(bool manual) {
+  setEstado(VS_RECORDING);
+  size_t bytes = recordUtterance(manual);
+  size_t vozMs = muestrasVoz * 1000 / SAMPLE_RATE;
+  if (vozMs < MIN_VOZ_MS && !manual) {
+    Serial.printf("[voz] ruido descartado (%u ms de voz, disparo %u)\n", (unsigned)vozMs, energiaDisparo);
+    return "";
+  }
+  setEstado(VS_THINKING);
+  String t = transcribe(audioBuf, bytes);
+  ultimoOido = t;
+  return t;
+}
+
+void entregar(const String &texto, bool manual) {
+  VoiceMsg m; strlcpy(m.text, texto.c_str(), sizeof(m.text)); m.manual = manual;
+  setEstado(VS_EXECUTING);
+  xQueueSend(colaTexto, &m, 0);
+  bool ok = false;
+  if (xQueueReceive(colaResultado, &ok, pdMS_TO_TICKS(4000)) == pdTRUE) setEstado(ok ? VS_OK : VS_ERROR);
+  vTaskDelay(pdMS_TO_TICKS(700));
+}
+
+void micTest(uint32_t ms) {
+  Serial.println("\n=== TEST DE MICROFONO === (habla, aplaude o sopla)");
+  int16_t chunk[256]; uint32_t t0 = millis(), tp = 0, ventana = 0, pico = 0; int32_t crudo = 0;
+  while (millis() - t0 < ms) {
+    int n = readSamples16(chunk, 256); if (n <= 0) continue;
+    uint32_t e = energia(chunk, n); ventana = max(ventana, e); pico = max(pico, e); crudo = max(crudo, picoCrudo);
+    nivelActual = e;
+    if (millis() - tp > 200) {
+      tp = millis(); int barras = min(40, (int)(ventana / 150));
+      Serial.printf("%6u |", ventana); for (int i = 0; i < 40; i++) Serial.print(i < barras ? '#' : ' ');
+      Serial.printf("| %s\n", ventana > umbralVoz ? "<-- dispara" : ""); ventana = 0;
+    }
+  }
+  Serial.printf("--- pico crudo I2S %d | pico filtrado %u | umbral %u\n", (int)crudo, pico, umbralVoz);
+  if (crudo == 0) Serial.println("NO LLEGA NADA del microfono: revisa SD->4, SCK->5, WS->6, VDD->3V3, GND, L/R->GND");
+  else if (pico < umbralVoz) Serial.println("Llega, pero flojo: L/R a GND, acercate o sube MIC_GAIN");
+  else Serial.println("MICROFONO OK");
+}
+
+void voiceTask(void *) {
+  calibrarRuido(800);
+  for (;;) {
+    if (!enabled) { setEstado(VS_OFF); vTaskDelay(pdMS_TO_TICKS(300)); continue; }
+    setEstado(VS_IDLE);
+    if (flagMicTest) { flagMicTest = false; micTest(15000); continue; }
+    if (flagRecal)   { flagRecal = false; calibrarRuido(800); continue; }
+
+    int why = waitForVoice(0);
+    if (why == 0) continue;
+
+    bool manual = flagRecord, sinWake = flagListen || flagRecord;
+    flagListen = flagRecord = false;
+    uint32_t t0 = millis();
+
+    String texto = capturar(manual);
+    if (manual) { protegidoHasta = millis() + 30000; }
+    if (texto.length() == 0) {
+      if (muestrasVoz * 1000 / SAMPLE_RATE >= MIN_VOZ_MS || manual) { setEstado(VS_ERROR); vTaskDelay(pdMS_TO_TICKS(500)); }
+      continue;
+    }
+
+    String orden = texto;
+    if (cfg.requireWake && !sinWake) {
+      String norm = normalizar(texto), wake = normalizar(cfg.wakeWord);
+      // busca la wake word (tolerando 1 letra) y se queda con lo que sigue
+      int fin = -1, ini = 0;
+      int tol = wake.length() <= 6 ? 1 : 2;
+      while (ini < (int)norm.length()) {
+        int f = norm.indexOf(' ', ini); if (f < 0) f = norm.length();
+        String p = norm.substring(ini, f);
+        if (p == wake || distancia(p, wake) <= tol) { fin = f; break; }
+        ini = f + 1;
+      }
+      if (fin < 0) { Serial.printf("[voz] ignorado (sin \"%s\")\n", cfg.wakeWord.c_str()); continue; }
+      orden = norm.substring(fin); orden.trim();
+      if (orden.length() == 0) {
+        setEstado(VS_LISTENING);
+        Serial.println("[voz] te escucho...");
+        if (waitForVoice(LISTEN_TIMEOUT_MS) != 1) { setEstado(VS_ERROR); vTaskDelay(pdMS_TO_TICKS(500)); continue; }
+        orden = capturar(false);
+        if (orden.length() == 0) { setEstado(VS_ERROR); vTaskDelay(pdMS_TO_TICKS(500)); continue; }
+      }
+    }
+    ultimoCiclo = millis() - t0;
+    entregar(orden, manual);
+  }
+}
+
+} // namespace
+
+namespace Voice {
+
+bool begin() {
+  audioBuf = (uint8_t *)ps_malloc(AUDIO_BUF_BYTES);
+  if (!audioBuf) audioBuf = (uint8_t *)malloc(AUDIO_BUF_BYTES);
+  if (!audioBuf) { Serial.println("[voz] sin memoria para audio"); return false; }
+  if (!i2sInit()) { Serial.println("[voz] error I2S"); return false; }
+  colaTexto = xQueueCreate(4, sizeof(VoiceMsg));
+  colaResultado = xQueueCreate(2, sizeof(bool));
+  setEstado(VS_OFF);
+  // 24 KB de pila: HTTPS (mbedTLS) necesita bastante.
+  // Core 1: el core 0 lo ocupan el driver WiFi y lwIP; con la tarea alli la
+  // subida TLS de 160 KB se atascaba (HTTP -1/-3, wit.ai "no body").
+  xTaskCreatePinnedToCore(voiceTask, "voz", 24576, nullptr, 1, &tarea, 1);
+  return true;
+}
+
+void setEnabled(bool en) { enabled = en; }
+VoiceState state() { return estado; }
+const char *stateName() {
+  switch (estado) {
+    case VS_IDLE: return "idle"; case VS_RECORDING: return "recording"; case VS_LISTENING: return "listening";
+    case VS_THINKING: return "thinking"; case VS_EXECUTING: return "executing";
+    case VS_OK: return "ok"; case VS_ERROR: return "error"; default: return "off";
+  }
+}
+void listenNow() { flagListen = true; }
+void recordSample() { flagRecord = true; }
+void requestMicTest() { flagMicTest = true; }
+void recalibrate() { flagRecal = true; }
+
+bool popText(String &texto, bool &manual) {
+  VoiceMsg m;
+  if (xQueueReceive(colaTexto, &m, 0) != pdTRUE) return false;
+  texto = m.text; manual = m.manual;
+  return true;
+}
+void setResult(bool ok) { xQueueSend(colaResultado, &ok, 0); }
+
+uint32_t nivel() { return nivelActual; }
+uint32_t umbral() { return umbralVoz; }
+uint32_t ruido() { return nivelRuido; }
+int32_t  pico() { return picoGrabacion; }
+String   lastHeard() { return ultimoOido; }
+uint32_t lastCycleMs() { return ultimoCiclo; }
+const uint8_t *audio(size_t &bytes) { bytes = ultimoAudioBytes; return audioBuf; }
+
+} // namespace Voice

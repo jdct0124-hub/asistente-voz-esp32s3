@@ -1,0 +1,75 @@
+/*
+ * KeyboardLayout.h — Teclado en pantalla: geometria, capas y mayusculas.
+ *
+ * Dos capas en una rejilla de 10 unidades (32 px cada una en 320 px):
+ *
+ *   LETRAS   q w e r t y u i o p      SIMBOLOS  1 2 3 4 5 6 7 8 9 0
+ *            a s d f g h j k l n~               a' e' i' o' u' u: ? ? ! !
+ *           [^] z x c v b n m [<x]               - / : ; ( ) " ' @ [<x]
+ *          [123] , [espacio] . [v] [>]         [ABC] , [espacio] . [v] [>]
+ *
+ * [^] mayuscula: un toque = la siguiente letra; doble toque = bloqueo.
+ * [v] oculta el teclado, [>] envia el mensaje.
+ *
+ * Puro (sin Arduino): la deteccion de tecla y las capas se prueban en el PC.
+ */
+#ifndef UI_KEYBOARD_LAYOUT_H
+#define UI_KEYBOARD_LAYOUT_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace kb {
+
+enum class Action : uint8_t { NONE, CHAR, SHIFT, BACKSPACE, LAYER, SPACE, SEND, HIDE };
+enum class Layer : uint8_t { LETTERS, SYMBOLS };
+enum class Shift : uint8_t { OFF, ONCE, LOCK };
+
+struct Key {
+    int16_t     x, y, w, h;
+    Action      action;
+    const char* label;   /* UTF-8; en CHAR es tambien el texto que inserta */
+};
+
+constexpr int16_t kRowH   = 27;
+constexpr int16_t kTopPad = 2;
+constexpr int16_t kHeight = kTopPad + 4 * kRowH;   /* 110 px */
+constexpr int     kMaxKeys = 40;
+constexpr uint32_t kDoubleTapMs = 400;
+
+class Layout {
+public:
+    explicit Layout(int16_t originY = 0) { setOrigin(originY); }
+    void setOrigin(int16_t y);
+    int16_t origin() const { return originY_; }
+
+    Layer layer() const { return layer_; }
+    Shift shift() const { return shift_; }
+    void  setShift(Shift s) { shift_ = s; }
+    void  setLayer(Layer l);
+
+    int        count() const { return count_; }
+    const Key& key(int i) const { return keys_[i]; }
+    int        hit(int16_t x, int16_t y) const;   /* -1 si no hay tecla */
+
+    /* Aplica la tecla. Para CHAR y SPACE escribe en `out` el texto a
+     * insertar (UTF-8); para el resto `out` queda vacio. */
+    Action press(int idx, char* out, size_t cap, uint32_t nowMs);
+
+    /* Etiqueta a dibujar (letras en mayuscula si hay SHIFT). */
+    void labelFor(int idx, char* out, size_t cap) const;
+
+private:
+    void build();
+    Key      keys_[kMaxKeys] = {};
+    int      count_ = 0;
+    int16_t  originY_ = 0;
+    Layer    layer_ = Layer::LETTERS;
+    Shift    shift_ = Shift::OFF;
+    uint32_t lastShiftMs_ = 0;
+    bool     shiftTapped_ = false;
+};
+
+}  // namespace kb
+
+#endif  // UI_KEYBOARD_LAYOUT_H

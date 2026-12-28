@@ -1,0 +1,59 @@
+// ============================================================================
+//  colors.h - Diccionario de colores hablados -> RGB
+// ----------------------------------------------------------------------------
+//  Para anadir un color basta con una fila. Las claves van normalizadas
+//  (minusculas, sin tildes). Se admiten claves de dos palabras ("verde claro");
+//  se evaluan primero las mas largas para que "azul claro" no caiga en "azul".
+// ============================================================================
+#pragma once
+#include <Arduino.h>
+#include "text_utils.h"
+
+struct ColorDef { const char *nombre; uint8_t r, g, b; };
+
+static const ColorDef COLORES[] = {
+  // dos palabras primero
+  { "azul claro",     100, 180, 255 },
+  { "azul cielo",     135, 206, 235 },
+  { "azul marino",      0,   0, 128 },
+  { "verde claro",    144, 238, 144 },
+  { "verde oscuro",     0, 100,   0 },
+  { "rojo oscuro",    139,   0,   0 },
+  { "blanco calido",  255, 190, 120 },
+  { "blanco frio",    200, 220, 255 },
+  // una palabra
+  { "rojo",           255,   0,   0 },
+  { "verde",            0, 255,   0 },
+  { "azul",             0,   0, 255 },
+  { "amarillo",       255, 200,   0 },
+  { "cian",             0, 255, 255 },
+  { "cyan",             0, 255, 255 },
+  { "celeste",        100, 180, 255 },
+  { "magenta",        255,   0, 255 },
+  { "fucsia",         255,   0, 150 },
+  { "rosa",           255, 105, 180 },
+  { "rosado",         255, 105, 180 },
+  { "morado",         128,   0, 255 },
+  { "violeta",        140,   0, 255 },
+  { "purpura",        128,   0, 128 },
+  { "lila",           200, 160, 255 },
+  { "naranja",        255,  90,   0 },
+  { "anaranjado",     255,  90,   0 },
+  { "dorado",         255, 170,   0 },
+  { "turquesa",         0, 210, 190 },
+  { "menta",          120, 255, 190 },
+  { "lima",           180, 255,   0 },
+  { "blanco",         255, 255, 255 },
+};
+static const size_t COLORES_N = sizeof(COLORES) / sizeof(COLORES[0]);
+
+// Busca un color en el texto normalizado. Devuelve el indice o -1.
+inline int buscarColor(const String &textoNorm) {
+  for (size_t i = 0; i < COLORES_N; i++) {
+    const char *n = COLORES[i].nombre;
+    if (strchr(n, ' ')) {                       // clave de varias palabras
+      if ((" " + textoNorm + " ").indexOf(String(" ") + n + " ") >= 0) return i;
+    } else if (tienePalabra(textoNorm, n)) return i;
+  }
+  return -1;
+}
