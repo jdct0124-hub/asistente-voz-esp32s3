@@ -435,7 +435,7 @@ Leyenda: ✅ hecho y probado · 🟡 hecho, falta probarlo en la placa o en camp
 | M4 | Carrera en `/audio.wav` | ✅ la ruta no existe en producción | `api.cpp` |
 | M5 | `Net::begin()` bloquea | ✅ arranque sin esperar | `net.cpp` |
 | M6 | `CONNECT_TIMEOUT_MS` | ✅ `WIFI_CONNECT_TIMEOUT_MS` | `config.h` |
-| M7 | Versiones y CI | 🟡 `sketch.yaml`, `tools/compilar.ps1` y GitHub Actions (tests + 2 perfiles). Falta ver la CI en verde en GitHub | `.github/workflows/ci.yml` |
+| M7 | Versiones y CI | ✅ `sketch.yaml`, `tools/compilar.ps1` y GitHub Actions: tests + 2 perfiles, en verde en 66d4bb3 | `.github/workflows/ci.yml` |
 | B1–B3 | Bajos | ✅ `inline` en `GPIO_TABLA`, `DevType` en los iconos, `snprintf` en los tests | — |
 | Q2 | Teclado copiado 4 veces | ✅ los toques comunes en `kb::apoyar/deslizar/repetir/levantar`, con tests. El búfer sigue en cada pantalla, porque la WiFi tiene dos campos | `KeyboardLayout.*` |
 | Q3 | MQTT en 4 sitios | ✅ `Devices::onChange`, nivel real, como mucho 1/s | `devices.cpp`, `net.cpp` |
@@ -475,5 +475,5 @@ Compilado para el ESP32-S3 sin errores: 1,95 MB (62 % de app0) y 84 KB de RAM gl
 | MQTT TLS | Sin cuenta de Adafruit IO |
 | Voz completa | Hace falta hablarle |
 | `/fabrica` | Enciende 400 ms cada salida real |
-| Perfil `llm` | Sin compilar para la placa |
+| Perfil `llm` | Compila en la CI; sin probar en la placa |
 | Prueba de 72 h | Hay que dejarla correr |

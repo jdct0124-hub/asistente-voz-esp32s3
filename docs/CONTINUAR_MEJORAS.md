@@ -1,5 +1,7 @@
 # Continuar con las mejoras
 
+> Resumen de la última sesión: [`SESION_2026-12-31.md`](SESION_2026-12-31.md).
+
 Estado del proyecto a **31 de diciembre de 2026** y lo necesario para retomarlo. Desde la **v5** hay
 **un solo código** para los dos perfiles: con LLM (Jarvis) y sin él. Las carpetas v3 y v4 quedan
 congeladas como historia.

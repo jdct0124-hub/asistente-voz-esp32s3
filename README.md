@@ -31,6 +31,8 @@
 
 # Documentación de la v4 (sigue vigente)
 
+> **Última sesión:** [`docs/SESION_2026-12-31.md`](docs/SESION_2026-12-31.md).
+>
 > **Para retomar el trabajo:** lee [`docs/CONTINUAR_MEJORAS.md`](docs/CONTINUAR_MEJORAS.md): estado, cómo compilar y probar, reglas y pendientes.
 
 La v3 entera (voz con «Jarvis», wit.ai, dispositivos en GPIO, web, MQTT) más:
