@@ -197,6 +197,7 @@ static void testKeyboard() {
 #include "test_ui_v33.h"
 #include "test_tema.h"
 #include "test_rutinas.h"
+#include "test_equipos.h"
 
 /* ── Ajustes ────────────────────────────────────────────────────────── */
 
@@ -228,6 +229,7 @@ int main() {
     testKeyboardExtra();
     testTema();
     testRutinas();
+    testEquipos();
     testSettings();
     std::printf("\n%d OK / %d fallos\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

@@ -196,6 +196,10 @@ Librerías: **ArduinoJson 7**, **Adafruit MQTT Library**, **Adafruit ILI9341** /
 
 **Novedades de la interfaz (v3.3 / v4.1):** letra DejaVu suavizada y proporcional en todas las pantallas, iconos vectoriales nuevos, Equipos como tarjetas (toque = encender/apagar, `›` o mantener pulsado = detalle, deslizador en vivo, colores de 26 px), y **Ajustes → Red WiFi** para elegir la red y escribir la contraseña en la pantalla (oculta, con ojo y teclado `#+=`). La red nueva se prueba antes de guardarla: si falla, la anterior sigue guardada. La conexión WiFi ya no bloquea `loop()` (antes hasta ~48 s con el router caído).
 
+**Novedades (v3.4 / v4.2):** **Ajustes → Apariencia** con modo claro, oscuro o automático (oscuro de 19:00 a 07:00), 6 colores principales y **reloj en reposo** (nunca, 30 s … 10 min: hora grande, fecha, red y equipos encendidos; un toque o «Jarvis» lo despiertan). **Ajustes → Rutinas**: hasta 8, con hasta 6 órdenes cada una; se lanzan a su hora, con ▶, desde la fila de Equipos o diciendo su nombre («buenas noches»).
+
+**Novedades (v3.5 / v4.3):** **agregar equipos desde la pantalla** (Equipos → «Agregar equipo»: tipo, nombre y pines, ofreciendo solo los GPIO libres y seguros; valida lo mismo que la web) y **borrarlos** desde su detalle (pide confirmación). El tipo Personalizado y cambiar los pines siguen en la web.
+
 ```
 # firmware
 arduino-cli compile -u -p COM16 --fqbn "esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=default,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB" AsistenteVozESP32S3_v3

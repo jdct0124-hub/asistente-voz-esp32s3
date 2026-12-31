@@ -10,7 +10,7 @@ if [ -z "$CXX" ]; then
 fi
 [ -z "$CXX" ] && CXX="python -m ziglang c++"
 SRCS="$HERE/test_main.cpp $HERE/test_q8_chat.cpp $ROOT/src/llm/Llama.cpp $ROOT/src/llm/LlamaQ8.cpp $ROOT/src/llm/ChatSession.cpp $ROOT/src/chat/Utf8Text.cpp $ROOT/src/chat/ChatLog.cpp \
-      $ROOT/src/ui/KeyboardLayout.cpp $ROOT/src/storage/PrefsData.cpp $ROOT/src/display/Theme.cpp $ROOT/src/rutinas/Rutina.cpp"
+      $ROOT/src/ui/KeyboardLayout.cpp $ROOT/src/storage/PrefsData.cpp $ROOT/src/display/Theme.cpp $ROOT/src/rutinas/Rutina.cpp $ROOT/src/equipos/Borrador.cpp"
 # shellcheck disable=SC2086
 $CXX -std=c++17 -O2 -Wall -Wextra -Werror -DHOST_TEST -fsanitize=undefined \
      -fno-sanitize-recover=all -o "$OUT" $SRCS -lm

@@ -31,9 +31,13 @@
  * Encima de las tarjetas, si hay rutinas, una fila de pildoras: un toque
  * ejecuta la rutina (v3.4).
  *
+ * Tras las tarjetas, "Agregar equipo" abre Nuevo equipo (v3.5). En el
+ * detalle, "Borrar" pide un segundo toque.
+ *
  * Los cambios van por Devices::set*, igual que POST /api/devices/{id}/state:
  * se aplican al GPIO, se guardan solos (devices.json, con retardo) y se
- * publican por MQTT al soltar. Crear o mover dispositivos sigue en la web.
+ * publican por MQTT al soltar. Cambiar los pines de uno ya creado sigue en
+ * la web.
  */
 
 namespace {
@@ -44,7 +48,7 @@ constexpr int16_t kGap = 8;
 constexpr int16_t kTileW = (W - 3 * kGap) / 2;   /* 148 */
 constexpr int16_t kTileH = 78;
 constexpr int16_t kDetailZone = 40;              /* esquina de arriba a la derecha: abre el detalle */
-constexpr uint32_t kLongPressMs = 550, kLiveMs = 120, kFlashMs = 2500;
+constexpr uint32_t kLongPressMs = 550, kLiveMs = 120, kFlashMs = 2500, kArmMs = 3000;
 constexpr int16_t kStripH = 40;   /* fila de rutinas */
 
 /* detalle */
@@ -53,6 +57,7 @@ constexpr int16_t kRightX = 108, kRightW = W - kRightX - 12;
 constexpr int16_t kSliderY = kTop + 26;
 constexpr int16_t kSwatchY = kTop + 80, kSwatchStep = 34, kSwatchR = 13;
 constexpr int16_t kBtnY = kBottom - 40, kBtnH = 30;
+constexpr int16_t kDelX = 12, kDelW = 84;   /* Borrar, bajo el boton de encendido */
 
 struct Swatch {
     uint8_t r, g, b;
@@ -123,14 +128,32 @@ uint16_t colorDe(const Device& d) { return rgb565(d.r, d.g, d.b); }
 bool esClaro(const Device& d) { return (54 * d.r + 183 * d.g + 19 * d.b) / 256 > 170; }
 
 int16_t strip() { return rutinas::count() ? kStripH : 0; }
+
+/* tarjetas: los equipos y, si cabe otro, "Agregar equipo" al final */
+bool puedeAgregar() { return Devices::count() < MAX_DEVICES; }
+int  nTarjetas() { return Devices::count() + (puedeAgregar() ? 1 : 0); }
+
+char     s_aviso[40] = "";
+uint32_t s_avisoHasta = 0;
 int16_t tileX(int i) { return (int16_t)(kGap + (i % 2) * (kTileW + kGap)); }
 int32_t tileY(int i, int32_t scroll) { return kTop + kGap + strip() + (i / 2) * (kTileH + kGap) - scroll; }
 
 }  // namespace
 
+void DevicesScreen::anunciar(const char* msg) {
+    strlcpy(s_aviso, msg, sizeof s_aviso);
+    s_avisoHasta = millis() + kFlashMs;
+}
+
 void DevicesScreen::enter(uint32_t) {
     detail_ = -1;
     pressed_ = -1;
+    armedDel_ = false;
+    if (s_avisoHasta) {   /* lo dejo Nuevo equipo */
+        strlcpy(flash_, s_aviso, sizeof flash_);
+        flashUntil_ = s_avisoHasta;
+        s_avisoHasta = 0;
+    }
     dirty_ = true;
 }
 
@@ -156,6 +179,10 @@ bool DevicesScreen::needsRender(uint32_t now) {
         flashUntil_ = 0;
         dirty_ = true;
     }
+    if (armedDel_ && now >= armedUntil_) {
+        armedDel_ = false;
+        dirty_ = true;
+    }
     return dirty_;
 }
 
@@ -168,7 +195,7 @@ Device* DevicesScreen::detailDevice() const {
 
 int DevicesScreen::rowAt(int16_t x, int16_t y) const {
     if (y < kTop || y >= kBottom) return -1;
-    for (int i = 0; i < Devices::count(); i++) {
+    for (int i = 0; i < nTarjetas(); i++) {
         const int32_t ty = tileY(i, scroll_);
         const int16_t tx = tileX(i);
         if (x >= tx && x < tx + kTileW && y >= ty && y < ty + kTileH) return i;
@@ -206,7 +233,8 @@ void DevicesScreen::onMove(int16_t x, int16_t, uint32_t now) {
 
 void DevicesScreen::onHold(uint32_t now) {
     /* mantener pulsada una tarjeta abre su detalle */
-    if (detail_ >= 0 || pressed_ < 0 || longFired_ || now - downAt_ < kLongPressMs) return;
+    if (detail_ >= 0 || pressed_ < 0 || pressed_ >= Devices::count() || longFired_ || now - downAt_ < kLongPressMs)
+        return;
     longFired_ = true;
     detail_ = Devices::get(pressed_)->id;
     pressed_ = -1;
@@ -236,7 +264,7 @@ void DevicesScreen::onTap(int16_t x, int16_t y, uint32_t) {
                 if (x >= pillX_[k] && x < pillX_[k] + pillW_[k]) {
                     const rutinas::Resultado r = rutinas::ejecutar(pillRut_[k], "desde Equipos");
                     conversation::addSystem(r.resumen);
-                    snprintf(flash_, sizeof flash_, "%s %d/%d", r.hechas == r.total ? "\xE2\x9C\x93" : "\xE2\x9C\x97", r.hechas, r.total);
+                    snprintf(flash_, sizeof flash_, "Rutina %s %d/%d", r.hechas == r.total ? "\xE2\x9C\x93" : "\xE2\x9C\x97", r.hechas, r.total);
                     flashUntil_ = millis() + kFlashMs;
                     return;
                 }
@@ -244,6 +272,10 @@ void DevicesScreen::onTap(int16_t x, int16_t y, uint32_t) {
         }
         const int i = rowAt(x, y);
         if (i < 0) return;
+        if (i >= Devices::count()) {   /* Agregar equipo */
+            ui::go(ScreenId::NUEVO_EQUIPO);
+            return;
+        }
         Device& dv = *Devices::get(i);
         const int32_t ty = tileY(i, scroll_);
         const bool esquina = x >= tileX(i) + kTileW - kDetailZone && y < ty + kDetailZone;
@@ -253,8 +285,23 @@ void DevicesScreen::onTap(int16_t x, int16_t y, uint32_t) {
     }
     if (y < HEADER_H) {   /* flecha atras */
         if (x < 120) detail_ = -1;
+        armedDel_ = false;
         return;
     }
+    if (y >= kBtnY && y < kBtnY + kBtnH && x >= kDelX && x < kDelX + kDelW) {   /* Borrar */
+        if (!armedDel_) {
+            armedDel_ = true;
+            armedUntil_ = millis() + kArmMs;
+            return;
+        }
+        char m[64];
+        snprintf(m, sizeof m, "Equipo \xC2\xAB%s\xC2\xBB borrado", d->name);
+        if (Devices::remove(d->id)) conversation::addSystem(m);
+        armedDel_ = false;
+        detail_ = -1;
+        return;
+    }
+    armedDel_ = false;
     const int dx = x - kPowerCx, dy = y - kPowerCy;
     if (dx * dx + dy * dy <= (kPowerR + 8) * (kPowerR + 8)) {
         alternar(*d);
@@ -284,7 +331,7 @@ bool DevicesScreen::canDrag(int16_t, int16_t y) const { return detail_ < 0 && y 
 
 void DevicesScreen::onDrag(int16_t dy) {
     scroll_ -= dy;
-    const int32_t filas = (Devices::count() + 1) / 2;
+    const int32_t filas = (nTarjetas() + 1) / 2;
     const int32_t total = kGap + strip() + filas * (kTileH + kGap), vista = kBottom - kTop;
     const int32_t maxScroll = total > vista ? total - vista : 0;
     if (scroll_ > maxScroll) scroll_ = maxScroll;
@@ -338,9 +385,23 @@ void DevicesScreen::renderTile(Frame& f, const Device& d, int16_t x, int16_t y, 
 void DevicesScreen::renderList(Frame& f) {
     f.fillRect(0, kTop, W, kBottom - kTop, theme::SURFACE);
     if (Devices::count() == 0) {
-        draw::icon(f, pui::Icono::EQUIPOS, W / 2, 82, theme::ICON_OFF, 24);
-        draw::textCentered(f, W / 2, 104, "No hay dispositivos", theme::TEXT, pui::Estilo::MEDIO_N);
-        draw::textCentered(f, W / 2, 124, "Cr\xC3\xA9" "alos en la web: http://vozagente.local", theme::META, pui::Estilo::PEQ);
+        const int16_t y0 = (int16_t)(kTop + kGap + strip() + kTileH + 18);
+        draw::textCentered(f, W / 2, y0, "Todav\xC3\xAD" "a no hay equipos", theme::TEXT, pui::Estilo::MEDIO_N);
+        draw::textCentered(f, W / 2, y0 + 20, "Agrega uno aqu\xC3\xAD o en la web: http://vozagente.local", theme::META,
+                           pui::Estilo::PEQ);
+    }
+    if (puedeAgregar()) {   /* Agregar equipo: tarjeta con borde, al final */
+        const int i = Devices::count();
+        const int32_t y = tileY(i, scroll_);
+        if (y + kTileH > kTop && y < kBottom) {
+            pui::Lienzo A = draw::lienzo(f);
+            const int16_t x = tileX(i), cx = x + kTileW / 2;
+            if (i == pressed_) pui::rectRedondeado(A, x, (int)y, kTileW, kTileH, 12, theme::ROUND_BTN);
+            pui::marcoRedondeado(A, x, (int)y, kTileW, kTileH, 12, 1.5f, theme::SWITCH_OFF);
+            pui::circulo(A, cx, (int)y + 28, 15, theme::ROUND_HI);
+            draw::icon(f, pui::Icono::MAS, cx, (int16_t)(y + 28), theme::SECTION, 16);
+            pui::textoCentrado(A, cx, (int)y + 50, "Agregar equipo", theme::SECTION, pui::Estilo::MEDIO_N);
+        }
     }
     for (uint8_t i = 0; i < Devices::count(); i++) {
         const int32_t y = tileY(i, scroll_);
@@ -374,7 +435,7 @@ void DevicesScreen::renderList(Frame& f) {
     for (uint8_t i = 0; i < Devices::count(); i++) on += encendido(*Devices::get(i));
     renderHeader(f, "Equipos", nullptr, false);
     char sub[48];
-    if (flashUntil_) snprintf(sub, sizeof sub, "Rutina %s", flash_);
+    if (flashUntil_) snprintf(sub, sizeof sub, "%s", flash_);
     else if (avisos::count()) snprintf(sub, sizeof sub, "\xC2\xA1mira Estado!");
     else snprintf(sub, sizeof sub, "%d de %u activos", on, Devices::count());
     pui::Lienzo L = draw::lienzo(f);
@@ -430,6 +491,10 @@ void DevicesScreen::renderDetail(Frame& f, Device& d) {
         const int16_t bw = (d.caps & CAP_DIRECTION) ? (int16_t)(mitad - 4) : kRightW;
         draw::pill(f, bx, kBtnY, bw, kBtnH, "Parar", theme::PAGE, theme::DANGER, (int)pui::Icono::CERRAR);
     }
+    /* borrar: el primer toque arma, el segundo borra */
+    draw::pill(f, kDelX, kBtnY, kDelW, kBtnH, armedDel_ ? "\xC2\xBFSeguro?" : "Borrar",
+               armedDel_ ? theme::DANGER : theme::PAGE, armedDel_ ? theme::HEADER_TEXT : theme::DANGER,
+               (int)pui::Icono::PAPELERA);
 }
 
 void DevicesScreen::render(Frame& f, uint32_t) {

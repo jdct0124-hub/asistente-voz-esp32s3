@@ -94,14 +94,24 @@ En la placa quedó creada la rutina de ejemplo **«Buenas noches» → «apaga t
 en el host, no esperando a la hora en la placa), y conectar con éxito a una red **nueva** desde la pantalla (hace falta una
 red y su clave), el portal cautivo con la conexión por pasos, y la v4.1 en la placa.
 
+### 3c. Tercera ronda: agregar y borrar equipos desde la pantalla (v3.5 / v4.3)
+
+| Cambio | Archivos | Verificación |
+|---|---|---|
+| **Nuevo equipo** en tres pasos: tipo (LED, Bombillo, LED RGB, Tira RGB, Motor, Cortina), nombre con teclado (propone uno libre, p. ej. «Bombillo 2») y pines. Los pines salen de `gpio_map.h` (solo los asignables); los que usa otro equipo aparecen apagados con su nombre; los de cuidado (38–42) explican por qué. Interruptor «Relé activo en bajo» | `src/ui/NewDeviceScreen.cpp`, `src/equipos/Borrador.*` (puro, con tests), `Screens.h`, `Ui.*` (`ScreenId::NUEVO_EQUIPO`) | tests de host (37 comprobaciones); en la placa: creado «Bombillo 2» en el GPIO 47 y borrado |
+| «Crear» arma el mismo JSON que `POST /api/devices` y llama a `Devices::create`: la validación (pin libre, repetido, canales PWM, nombre) es la misma que la de la web y su motivo se ve en un aviso. Los tipos que no caben en los 8 canales PWM salen apagados en el paso 1 | `NewDeviceScreen.cpp` | en la placa |
+| Equipos: tarjeta **«Agregar equipo»** al final de la cuadrícula (mientras haya sitio, máx. 12) y botón **«Borrar»** en el detalle, que pide un segundo toque en 3 s | `DevicesScreen.cpp` | en la placa |
+
+El tipo **Personalizado** (capacidades a mano) y **cambiar los pines** de un equipo ya creado siguen solo en la web.
+
 ---
 
 ## 4. Reglas para seguir trabajando
 
 1. **v3 y v4 comparten archivos.** Estos son idénticos en las dos y se editan a la vez (o se copian):
    `net.*`, `src/ui/Draw.*`, `DevicesScreen.cpp`, `WifiScreen.cpp`, `KeyboardLayout.*`, `Utf8Text.*`,
-   `Theme.*`, `Ui.h`, `Clock.*`, `ClockScreen.cpp`, `RoutinesScreen.cpp`, `src/rutinas/*`,
-   `test/host/test_ui_v33.h`, `test_tema.h`, `test_rutinas.h`. Estos difieren por el LLM y se parchean en las dos:
+   `Theme.*`, `Ui.h`, `Clock.*`, `ClockScreen.cpp`, `RoutinesScreen.cpp`, `NewDeviceScreen.cpp`,
+   `src/rutinas/*`, `src/equipos/*`, `test/host/test_ui_v33.h`, `test_tema.h`, `test_rutinas.h`, `test_equipos.h`. Estos difieren por el LLM y se parchean en las dos:
    `ChatScreen.cpp`, `Screens.h`, `SettingsScreen.cpp`, `StatusScreen.cpp`, `Ui.cpp`, `Prefs.cpp`,
    `Conversation.cpp`, `App.cpp`.
 2. **Nada de fuentes 6×8 ni de `fillCircle`/`fillRoundRect` nuevos en la interfaz**: usa `draw::` o
@@ -123,13 +133,13 @@ red y su clave), el portal cautivo con la conexión por pasos, y la v4.1 en la p
 |---|---|---|---|
 | P1 | **`CONNECT_TIMEOUT_MS` duplicado**: `Adafruit_MQTT.h` lo redefine a 6000 y `net.cpp` usa ese valor, no los 15 s de `config.h` | cada intento WiFi dura 6 s; con routers lentos puede fallar sin necesidad | bajo: renombrar a `WIFI_CONNECT_TIMEOUT_MS` |
 | P1 | Probar en la placa el **cambio a una red real** desde Ajustes, y el **portal** | camino feliz y portal sin verificar en hardware | bajo |
-| P1 | **Agregar dispositivos desde la pantalla**: tipo → nombre (teclado) → pines, ofreciendo solo los GPIO libres que valida `gpio_map.h` | hoy solo se puede desde la web | medio |
 | P2 | Rutinas: probar una **con hora** en la placa y mostrar en el reloj de reposo la próxima | el programador solo se ha probado en el host | bajo |
 | P2 | Rutinas en la **web** (API `/api/rutinas`) | hoy solo se editan en la pantalla | medio |
 | P2 | **Unificar v3 y v4** en un solo código con `#define CON_LLM 0/1` (o la interfaz como librería) | hoy cada cambio se hace dos veces; es fácil que diverjan | medio |
 | P2 | `run_tests.sh`: usar `-fsanitize` solo si el compilador lo soporta | en este PC el script falla al enlazar | bajo |
 | P2 | Equipos: **avisar si una orden falla** (`Devices::set*` devuelven `bool`) y estado "pendiente" | hoy un fallo no se ve en la tarjeta | bajo |
 | P2 | **Medir el tiempo de fotograma** con PantallaUI (ms por render, `Frame::lastPixels`) | el suavizado lee y escribe PSRAM por píxel; no se ha medido | bajo |
+| P2 | Equipos: **editar** uno ya creado desde la pantalla (nombre y pines, con `Devices::update`) y tipo Personalizado | hoy solo en la web | medio |
 | P3 | Equipos **agrupados por habitación** | hace falta un campo `room` en `devices.json` y en la web | medio |
 | P3 | Pasar a PantallaUI lo que queda con primitivas clásicas: pico de las burbujas, puntos de "escribiendo" (v4), pantalla de calibración, arranque (`display::text`) | coherencia visual | bajo |
 | P3 | `Net::begin()` sigue esperando en el arranque (escaneo + hasta 3 intentos) | el arranque tarda con el router caído; mostrar el progreso en pantalla | bajo |

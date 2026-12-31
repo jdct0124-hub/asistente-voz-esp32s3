@@ -5,6 +5,7 @@
 #define UI_SCREENS_H
 
 #include "../config/PantallaConfig.h"
+#include "../equipos/Borrador.h"
 #include "../rutinas/Rutina.h"
 #include "../display/TouchCalib.h"
 #include "KeyboardLayout.h"
@@ -79,6 +80,9 @@ public:
     void onDrag(int16_t dy) override;
     int16_t qrButtonCx() const override { return SCREEN_W - 22; }
 
+    /* aviso de unos segundos en la cabecera ("«Luz» creado") */
+    static void anunciar(const char* msg);
+
 private:
     Device* detailDevice() const;
     int     rowAt(int16_t x, int16_t y) const;
@@ -101,7 +105,9 @@ private:
     int8_t   pillRut_[kMaxPills] = {};
     int      nPills_ = 0;
     uint32_t rutRev_ = 0, flashUntil_ = 0;
-    char     flash_[24] = "";
+    char     flash_[40] = "";
+    bool     armedDel_ = false;      /* "Borrar" pide un segundo toque */
+    uint32_t armedUntil_ = 0;
     bool     dirty_ = true;
 };
 
@@ -283,6 +289,48 @@ private:
     uint32_t        toastUntil_ = 0;
     uint32_t        seenRev_ = 0;
     bool            dirty_ = true;
+};
+
+/* ── NUEVO EQUIPO (v3.5): tipo, nombre y pines ── */
+class NewDeviceScreen : public Screen {
+public:
+    void enter(uint32_t now) override;
+    void leave() override;
+    bool needsRender(uint32_t now) override;
+    void render(Frame& f, uint32_t now) override;
+    bool showTabs() const override { return phase_ != Phase::NOMBRE; }
+    void onDown(int16_t x, int16_t y, uint32_t now) override;
+    void onMove(int16_t x, int16_t y, uint32_t now) override;
+    void onHold(uint32_t now) override;
+    void onTap(int16_t x, int16_t y, uint32_t now) override;
+    void onRelease() override;
+
+private:
+    enum class Phase : uint8_t { TIPO, NOMBRE, PINES };
+    void elegirTipo(int t);
+    void empezarNombre();
+    void empezarPines();
+    void tapNombre(int16_t y);
+    void tapPines(int16_t x, int16_t y, uint32_t now);
+    void crear(uint32_t now);
+    void toast(const char* msg, uint32_t now);
+    void renderHeader(Frame& f, const char* title, const char* paso);
+    void renderTipo(Frame& f);
+    void renderNombre(Frame& f);
+    void renderPines(Frame& f);
+
+    Phase             phase_ = Phase::TIPO;
+    equipos::Borrador b_;
+    int               pressed_ = -1;
+    kb::Layout        kb_{SCREEN_H - kb::kHeight};
+    char              buf_[equipos::kNombre] = "";
+    size_t            len_ = 0;
+    char              error_[48] = "";
+    char              info_[64] = "";
+    uint32_t          repeatAt_ = 0, blink_ = 0;
+    char              toast_[96] = "";
+    uint32_t          toastUntil_ = 0;
+    bool              dirty_ = true;
 };
 
 /* ── CALIBRAR TACTIL: 5 cruces + ajuste afin + prueba ── */
