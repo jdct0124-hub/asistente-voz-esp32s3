@@ -5,7 +5,11 @@
 
 #include "../config/PantallaConfig.h"
 #include "../display/Theme.h"
+#include "../chat/Conversation.h"
+#include "../../voice.h"
+#include "../app/Clock.h"
 #include "../display/Touch.h"
+#include "../storage/Prefs.h"
 #include "Draw.h"
 #include "Screens.h"
 
@@ -22,11 +26,18 @@ SettingsScreen s_settings;
 CalibScreen    s_calib;
 QrScreen       s_qr;
 WifiScreen     s_wifi;
+ClockScreen    s_reloj;
+RoutinesScreen s_rutinas;
 Screen*  s_screen = &s_chat;
 ScreenId s_id = ScreenId::CHAT;
 ScreenId s_return = ScreenId::CHAT;   /* adonde vuelve el QR */
 bool     s_force = true;
 uint32_t s_lastFrame = 0;
+uint32_t s_temaAt = 0;
+/* reposo (v3.4): ultima actividad (toque, voz, mensaje) y adonde se vuelve */
+uint32_t s_activity = 0;
+uint32_t s_rev = 0;
+ScreenId s_beforeSleep = ScreenId::CHAT;
 
 struct Gesture {
     bool    down = false;
@@ -44,6 +55,8 @@ Screen* screenFor(ScreenId id) {
         case ScreenId::CALIB: return &s_calib;
         case ScreenId::QR: return &s_qr;
         case ScreenId::WIFI: return &s_wifi;
+        case ScreenId::RELOJ: return &s_reloj;
+        case ScreenId::RUTINAS: return &s_rutinas;
         default: return &s_chat;
     }
 }
@@ -67,7 +80,7 @@ void drawTabs(Frame& f) {
     f.fillRect(0, y0, SCREEN_W, TAB_H, theme::PAGE);
     f.drawFastHLine(0, y0, SCREEN_W, theme::DIVIDER);
     for (int i = 0; i < 4; i++) {
-        const bool on = kTabs[i].id == s_id || ((s_id == ScreenId::CALIB || s_id == ScreenId::WIFI) && kTabs[i].id == ScreenId::SETTINGS);
+        const bool on = kTabs[i].id == s_id || ((s_id == ScreenId::CALIB || s_id == ScreenId::WIFI || s_id == ScreenId::RUTINAS) && kTabs[i].id == ScreenId::SETTINGS);
         const uint16_t c = on ? theme::SEND : theme::META;
         const int16_t cx = i * w + w / 2;
         if (on) f.fillRoundRect(cx - 18, y0 + 3, 36, 14, 7, theme::ROUND_HI);
@@ -78,7 +91,9 @@ void drawTabs(Frame& f) {
 
 void handleTouch(uint32_t now) {
     touch::Event e;
-    if (!touch::poll(e)) {
+    const bool evento = touch::poll(e);
+    if (evento) s_activity = now;
+    if (!evento) {
         if (s_g.down && !s_g.dragging) s_screen->onHold(now);
         return;
     }
@@ -129,7 +144,56 @@ void handleTouch(uint32_t now) {
 
 }  // namespace
 
+/* Aplica el tema guardado (y, en automatico, el de la hora). Si cambia, se
+ * repinta la pantalla entera: todos los colores salen de theme::. */
+void temaAlDia(bool forzar) {
+    const theme::Apariencia& a = prefs::apariencia();
+    const bool oscuro = theme::esOscuro(a.modo, appClock::minuteOfDay());
+    if (!forzar && oscuro == theme::oscuro() && a.acento == theme::acento()) return;
+    theme::aplicar(oscuro, a.acento);
+    frame().invalidate();
+    s_force = true;
+}
+
+void refreshTheme() { temaAlDia(false); }
+
+/* Reposo: sin actividad durante el tiempo de Ajustes, el reloj. La voz o un
+ * mensaje nuevo despiertan en el chat; un toque, en la pantalla de antes. */
+void reposo(uint32_t now) {
+    const uint32_t rev = conversation::log().revision();
+    const VoiceState vs = Voice::state();
+    const bool voz = vs == VS_LISTENING || vs == VS_RECORDING || vs == VS_THINKING || vs == VS_EXECUTING;
+    bool tuyo = false;   /* un mensaje tuyo (o su respuesta); los avisos del sistema no despiertan */
+    if (rev != s_rev) {
+        s_rev = rev;
+        const chat::Log& l = conversation::log();
+        tuyo = l.count() > 0 && l.at(l.count() - 1).author != chat::Author::SYSTEM;
+    }
+    if (tuyo || voz) {
+        s_activity = now;
+        if (s_id == ScreenId::RELOJ) go(ScreenId::CHAT);
+        return;
+    }
+    if (s_id == ScreenId::RELOJ || s_id == ScreenId::CALIB || s_id == ScreenId::QR || s_g.down) return;
+    const uint32_t seg = theme::segundosReposo(prefs::apariencia().reposo);
+    if (seg && now - s_activity >= seg * 1000UL) sleepNow();
+}
+
+void sleepNow() {
+    if (s_id == ScreenId::RELOJ) return;
+    s_beforeSleep = s_id;
+    go(ScreenId::RELOJ);
+}
+
+void wake() {
+    s_activity = millis();
+    go(s_beforeSleep == ScreenId::RELOJ ? ScreenId::CHAT : s_beforeSleep);
+}
+
 void begin() {
+    temaAlDia(true);
+    s_activity = millis();
+    s_rev = conversation::log().revision();
     s_screen->enter(millis());
     s_force = true;
 }
@@ -154,6 +218,7 @@ void requestRender() { s_force = true; }
 
 void injectTap(int16_t x, int16_t y) {
     const uint32_t now = millis();
+    s_activity = now;
     if (enQr(x, y)) {
         go(ScreenId::QR);
         return;
@@ -171,7 +236,12 @@ void injectTap(int16_t x, int16_t y) {
 
 void loop() {
     const uint32_t now = millis();
+    if (now - s_temaAt >= 10000) {   /* modo automatico: noche de 19:00 a 07:00 */
+        s_temaAt = now;
+        temaAlDia(false);
+    }
     if (!s_screen->rawTouch()) handleTouch(now);
+    reposo(now);
     s_screen->update(now);
     if (now - s_lastFrame < UI_MIN_FRAME_MS) return;
     if (!s_force && !s_screen->needsRender(now)) return;

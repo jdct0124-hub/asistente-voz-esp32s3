@@ -296,6 +296,25 @@ def enchufe(L):
     L.circulo(15, 12, 1.7, lleno=True)
 
 
+# ── Rutinas (v1.1) ───────────────────────────────────────────────────
+
+def play(L):
+    L.relleno([(8, 4.5), (20, 12), (8, 19.5)])
+
+
+def mas(L):
+    L.linea([(12, 4.5), (12, 19.5)], w=2.4)
+    L.linea([(4.5, 12), (19.5, 12)], w=2.4)
+
+
+def papelera(L):
+    L.linea([(4, 6.5), (20, 6.5)], w=2.0)
+    L.linea([(9.5, 6.5), (10, 3.5), (14, 3.5), (14.5, 6.5)], w=1.8)
+    L.cerrada([(6.5, 6.5), (7.8, 20.5), (16.2, 20.5), (17.5, 6.5)], w=1.9)
+    L.linea([(10.2, 10), (10.5, 17)], w=1.5)
+    L.linea([(13.8, 10), (13.5, 17)], w=1.5)
+
+
 ICONOS = [
     ("CHAT", chat), ("EQUIPOS", equipos), ("ESTADO", estado), ("AJUSTES", ajustes),
     ("ATRAS", atras), ("ADELANTE", adelante), ("ABAJO", abajo), ("CERRAR", cerrar),
@@ -306,6 +325,7 @@ ICONOS = [
     ("RELOJ", reloj),
     ("LED", led), ("BOMBILLA", bombilla), ("RGB", rgb), ("TIRA", tira),
     ("VENTILADOR", ventilador), ("PERSIANA", persiana), ("ENCHUFE", enchufe),
+    ("PLAY", play), ("MAS", mas), ("PAPELERA", papelera),
 ]
 
 

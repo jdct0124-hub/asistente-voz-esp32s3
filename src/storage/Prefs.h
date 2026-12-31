@@ -5,6 +5,7 @@
 #ifndef STORAGE_PREFS_H
 #define STORAGE_PREFS_H
 
+#include "../display/Theme.h"
 #include "PrefsData.h"
 
 namespace prefs {
@@ -17,6 +18,10 @@ void                set(const PrefsData& s);   /* sanea; marca pendiente de guar
 bool                dirty();
 bool                save();                       /* escribe solo si hay cambios */
 void                resetDefaults();
+/* v3.4: tema (modo y color principal), en claves NVS propias: asi el bloque
+ * "cfg" no cambia de tamano y las preferencias de antes se conservan. */
+const theme::Apariencia& apariencia();
+void                setApariencia(const theme::Apariencia& a);   /* sanea; pendiente de guardar */
 const char*         loadResultName(LoadResult r);
 
 }  // namespace prefs

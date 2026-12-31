@@ -23,6 +23,8 @@ bool synced() {
     return ntp(t);
 }
 
+bool localTime(struct tm& t) { return ntp(t); }
+
 uint16_t minuteOfDay() {
     struct tm t;
     if (ntp(t)) return (uint16_t)(t.tm_hour * 60 + t.tm_min);

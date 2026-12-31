@@ -1,7 +1,7 @@
 # Continuar con las mejoras
 
-Estado del proyecto a **30 de diciembre de 2026** y lo necesario para retomarlo: qué se hizo en la
-ronda de interfaz (v3.3 / v4.1), cómo se compila y se prueba, qué reglas hay que respetar y qué
+Estado del proyecto a **30 de diciembre de 2026** y lo necesario para retomarlo: qué se hizo en las
+rondas de interfaz (v3.3 / v4.1) y de temas, reposo y rutinas (v3.4 / v4.2), cómo se compila y se prueba, qué reglas hay que respetar y qué
 queda pendiente, por prioridad.
 
 ---
@@ -10,13 +10,13 @@ queda pendiente, por prioridad.
 
 | Qué | En este repo | Carpeta de trabajo en el PC |
 |---|---|---|
-| **v4.1** (pantalla + LLM "Jarvis") | raíz del repo | `Documentos/Arduino/ESP32S3/AsistenteVozESP32S3_v4` |
-| **v3.3** (pantalla, sin LLM) | `versiones-anteriores/v3` | `Documentos/Arduino/ESP32S3/AsistenteVozESP32S3_v3` |
+| **v4.2** (pantalla + LLM "Jarvis") | raíz del repo | `Documentos/Arduino/ESP32S3/AsistenteVozESP32S3_v4` |
+| **v3.4** (pantalla, sin LLM) | `versiones-anteriores/v3` | `Documentos/Arduino/ESP32S3/AsistenteVozESP32S3_v3` |
 | Librería **PantallaUI** | `libraries/PantallaUI` | `Documentos/Arduino/libraries/PantallaUI` |
 | Render original (Calculadora_S3) | — | `Documentos/Arduino/CALCULADORA 74HC165/Calculadora_S3/src/hal/aa.*` |
 
 **En la placa** (ESP32-S3 N16R8, ILI9341 2,8" táctil, puerto **COM5** con CH343) está cargada la
-**v3.3**. La v4.1 compila, pero no se ha subido.
+**v3.4**. La v4.2 compila, pero no se ha subido.
 
 > En el repo, la v3 vive en una carpeta llamada `v3`. Arduino exige que la carpeta se llame como el
 > `.ino`, así que para compilarla hay que copiarla a una carpeta `AsistenteVozESP32S3_v3`.
@@ -78,7 +78,20 @@ FQBN="esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=default,FlashSize=16M,PartitionSch
 | Tras una prueba fallida, reconexión inmediata a la red buena (antes no volvía nunca) | `net.cpp` | revisado en el código; no probado con una red real que falle |
 | Estado y QR cortan el texto por píxeles | `StatusScreen.cpp`, `QrScreen.cpp` | captura de Estado |
 
-**No verificado todavía**: conectar con éxito a una red **nueva** desde la pantalla (hace falta una
+### 3b. Segunda ronda: temas, reposo y rutinas (v3.4 / v4.2)
+
+| Cambio | Archivos | Verificación |
+|---|---|---|
+| **Temas**: modo claro / oscuro / automático (oscuro de 19:00 a 07:00) y 6 colores principales. Los colores de `theme::` pasan a ser variables que rellena `theme::aplicar()`; los nombres no cambian | `src/display/Theme.*`, `Ui.cpp` (`temaAlDia`), `Draw.cpp` (`KNOB`) | tests de host (contraste de cabecera y botones en los 12 temas); capturas en oscuro y en morado |
+| Guardado del tema en **claves NVS aparte** (`tema`, `acento`, `reposo`): el bloque `cfg` no cambia de tamaño, así que no se pierden las preferencias anteriores | `src/storage/Prefs.*` | en la placa: sobrevive al reinicio |
+| **Reposo con reloj**: tras N minutos sin tocar (nunca, 30 s, 1, 2, 5 o 10 min), reloj de 72 px con barra de segundos, fecha en español y píldoras de WiFi, equipos y voz. Un toque vuelve; la voz o un mensaje tuyo despiertan en el chat; los avisos del sistema no | `ClockScreen.cpp`, `Ui.cpp` (`reposo`, `sleepNow`, `wake`), estilo `RELOJ` en PantallaUI | en la placa: reposo de 30 s y despertar |
+| **Rutinas**: hasta 8, cada una con hasta 6 órdenes de `command_engine`. Se lanzan a su hora (días de la semana), con ▶ (Ajustes → Rutinas, o la fila de píldoras de Equipos) o diciendo su nombre («buenas noches», «activa la rutina …») | `src/rutinas/Rutina.*` (puro, con tests), `Rutinas.*` (`/rutinas.json`), `RoutinesScreen.cpp`, `Conversation.cpp`, `App.cpp` | tests de host; en la placa: creada desde la pantalla, lanzada por voz (serie) y recargada tras reiniciar |
+| PantallaUI 1.1: estilo `RELOJ` (72 px, solo cifras) e iconos `PLAY`, `MAS`, `PAPELERA` | `libraries/PantallaUI` | tests de host (215 comprobaciones) |
+
+En la placa quedó creada la rutina de ejemplo **«Buenas noches» → «apaga todo»** (sin hora).
+
+**No verificado todavía**: una rutina **con hora** disparándose sola (el programador está probado
+en el host, no esperando a la hora en la placa), y conectar con éxito a una red **nueva** desde la pantalla (hace falta una
 red y su clave), el portal cautivo con la conexión por pasos, y la v4.1 en la placa.
 
 ---
@@ -87,8 +100,10 @@ red y su clave), el portal cautivo con la conexión por pasos, y la v4.1 en la p
 
 1. **v3 y v4 comparten archivos.** Estos son idénticos en las dos y se editan a la vez (o se copian):
    `net.*`, `src/ui/Draw.*`, `DevicesScreen.cpp`, `WifiScreen.cpp`, `KeyboardLayout.*`, `Utf8Text.*`,
-   `Theme.h`, `Ui.h`, `test/host/test_ui_v33.h`. Estos difieren por el LLM y se parchean en las dos:
-   `ChatScreen.cpp`, `Screens.h`, `SettingsScreen.cpp`, `StatusScreen.cpp`, `Ui.cpp`.
+   `Theme.*`, `Ui.h`, `Clock.*`, `ClockScreen.cpp`, `RoutinesScreen.cpp`, `src/rutinas/*`,
+   `test/host/test_ui_v33.h`, `test_tema.h`, `test_rutinas.h`. Estos difieren por el LLM y se parchean en las dos:
+   `ChatScreen.cpp`, `Screens.h`, `SettingsScreen.cpp`, `StatusScreen.cpp`, `Ui.cpp`, `Prefs.cpp`,
+   `Conversation.cpp`, `App.cpp`.
 2. **Nada de fuentes 6×8 ni de `fillCircle`/`fillRoundRect` nuevos en la interfaz**: usa `draw::` o
    `pui::`. El suavizado mezcla con lo que ya hay en el `Frame`, así que se dibuja de atrás adelante.
 3. **Fuentes e iconos se generan**, no se editan: `libraries/PantallaUI/tools/gen_fuentes.py` (añade
@@ -108,12 +123,14 @@ red y su clave), el portal cautivo con la conexión por pasos, y la v4.1 en la p
 |---|---|---|---|
 | P1 | **`CONNECT_TIMEOUT_MS` duplicado**: `Adafruit_MQTT.h` lo redefine a 6000 y `net.cpp` usa ese valor, no los 15 s de `config.h` | cada intento WiFi dura 6 s; con routers lentos puede fallar sin necesidad | bajo: renombrar a `WIFI_CONNECT_TIMEOUT_MS` |
 | P1 | Probar en la placa el **cambio a una red real** desde Ajustes, y el **portal** | camino feliz y portal sin verificar en hardware | bajo |
+| P1 | **Agregar dispositivos desde la pantalla**: tipo → nombre (teclado) → pines, ofreciendo solo los GPIO libres que valida `gpio_map.h` | hoy solo se puede desde la web | medio |
+| P2 | Rutinas: probar una **con hora** en la placa y mostrar en el reloj de reposo la próxima | el programador solo se ha probado en el host | bajo |
+| P2 | Rutinas en la **web** (API `/api/rutinas`) | hoy solo se editan en la pantalla | medio |
 | P2 | **Unificar v3 y v4** en un solo código con `#define CON_LLM 0/1` (o la interfaz como librería) | hoy cada cambio se hace dos veces; es fácil que diverjan | medio |
 | P2 | `run_tests.sh`: usar `-fsanitize` solo si el compilador lo soporta | en este PC el script falla al enlazar | bajo |
 | P2 | Equipos: **avisar si una orden falla** (`Devices::set*` devuelven `bool`) y estado "pendiente" | hoy un fallo no se ve en la tarjeta | bajo |
 | P2 | **Medir el tiempo de fotograma** con PantallaUI (ms por render, `Frame::lastPixels`) | el suavizado lee y escribe PSRAM por píxel; no se ha medido | bajo |
 | P3 | Equipos **agrupados por habitación** | hace falta un campo `room` en `devices.json` y en la web | medio |
-| P3 | **Tema oscuro** (la corrección gamma de PantallaUI ya cubre letra clara sobre oscuro) | comodidad de noche | medio |
 | P3 | Pasar a PantallaUI lo que queda con primitivas clásicas: pico de las burbujas, puntos de "escribiendo" (v4), pantalla de calibración, arranque (`display::text`) | coherencia visual | bajo |
 | P3 | `Net::begin()` sigue esperando en el arranque (escaneo + hasta 3 intentos) | el arranque tarda con el router caído; mostrar el progreso en pantalla | bajo |
 | P4 | Token de wit.ai desde la pantalla | se decidió dejarlo en la web (unos 32 caracteres en un táctil resistivo) | — |

@@ -52,6 +52,8 @@ uint8_t toGlyph(uint32_t cp) {
         case 0x2713: case 0x2714: return 0xFB;   /* check -> raiz cuadrada de CP437 */
         case 0x2717: case 0x2718: return 'x';
         case 0x00B7: return 0xFA;                /* punto medio */
+        case 0x00AB: return 0xAE;                /* comillas angulares (rutinas) */
+        case 0x00BB: return 0xAF;
         case '\t': return ' ';
         default: return '?';
     }

@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "../../api.h"
+#include "../rutinas/Rutinas.h"
 #include "../../config.h"
 #include "../../devices.h"
 #include "../../net.h"
@@ -142,6 +143,7 @@ void setup() {
 
     Settings::load();
     bootDevices();
+    rutinas::begin();
     bootLine("Voz", Voice::begin() ? "OK" : "ERROR", true);
     bootLine("WiFi", "conectando...", true);
     s_bootY -= 13;
@@ -171,6 +173,7 @@ void loop() {
     Api::loop();
     Net::loop();
     Devices::loop();
+    rutinas::loop();   /* las rutinas con hora */
 
     /* Texto listo de la tarea de voz -> motor de comandos (siempre en este hilo). */
     String texto;

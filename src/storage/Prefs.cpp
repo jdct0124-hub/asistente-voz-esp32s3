@@ -8,14 +8,22 @@ namespace prefs {
 
 namespace {
 constexpr char kKey[] = "cfg";
+constexpr char kModo[] = "tema", kAcento[] = "acento", kReposo[] = "reposo";
 PrefsData s_data;
 bool         s_dirty = false;
+theme::Apariencia s_ap;
+bool         s_dirtyAp = false;
 }  // namespace
 
 LoadResult begin() {
     Preferences p;
     s_data = PrefsData{};
+    s_ap = theme::Apariencia{};
     if (!p.begin(NVS_NAMESPACE, true)) return LoadResult::FIRST_BOOT;
+    s_ap.modo = (theme::Modo)p.getUChar(kModo, 0);
+    s_ap.acento = p.getUChar(kAcento, 0);
+    s_ap.reposo = p.getUChar(kReposo, theme::Apariencia{}.reposo);
+    theme::sanitize(s_ap);
     LoadResult r = LoadResult::FIRST_BOOT;
     if (p.isKey(kKey)) {
         PrefsData d;
@@ -50,19 +58,42 @@ void set(const PrefsData& s) {
     }
 }
 
-bool dirty() { return s_dirty; }
+bool dirty() { return s_dirty || s_dirtyAp; }
 
 bool save() {
-    if (!s_dirty) return true;
+    if (!s_dirty && !s_dirtyAp) return true;
     Preferences p;
     if (!p.begin(NVS_NAMESPACE, false)) return false;
-    const bool ok = p.putBytes(kKey, &s_data, sizeof s_data) == sizeof s_data;
+    bool ok = true;
+    if (s_dirty) {
+        ok = p.putBytes(kKey, &s_data, sizeof s_data) == sizeof s_data;
+        if (ok) s_dirty = false;
+    }
+    if (s_dirtyAp) {
+        const bool okAp = p.putUChar(kModo, (uint8_t)s_ap.modo) == 1 && p.putUChar(kAcento, s_ap.acento) == 1 &&
+                          p.putUChar(kReposo, s_ap.reposo) == 1;
+        if (okAp) s_dirtyAp = false;
+        ok = ok && okAp;
+    }
     p.end();
-    if (ok) s_dirty = false;
     return ok;
 }
 
-void resetDefaults() { set(PrefsData{}); }
+void resetDefaults() {
+    set(PrefsData{});
+    setApariencia(theme::Apariencia{});
+}
+
+const theme::Apariencia& apariencia() { return s_ap; }
+
+void setApariencia(const theme::Apariencia& a) {
+    theme::Apariencia d = a;
+    theme::sanitize(d);
+    if (d.modo != s_ap.modo || d.acento != s_ap.acento || d.reposo != s_ap.reposo) {
+        s_ap = d;
+        s_dirtyAp = true;
+    }
+}
 
 const char* loadResultName(LoadResult r) {
     switch (r) {

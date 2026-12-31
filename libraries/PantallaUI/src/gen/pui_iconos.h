@@ -42,6 +42,9 @@ enum class Icono : uint8_t {
     VENTILADOR,
     PERSIANA,
     ENCHUFE,
+    PLAY,
+    MAS,
+    PAPELERA,
     N
 };
 

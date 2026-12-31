@@ -207,6 +207,8 @@ static void testKeyboard() {
 }
 
 #include "test_ui_v33.h"
+#include "test_tema.h"
+#include "test_rutinas.h"
 
 /* ── Ajustes ────────────────────────────────────────────────────────── */
 
@@ -385,6 +387,8 @@ int main(int argc, char** argv) {
     testKeyboard();
     testWrapPx();
     testKeyboardExtra();
+    testTema();
+    testRutinas();
     testSettings();
     testHeaderValidation();
     testLlm(modelDir);

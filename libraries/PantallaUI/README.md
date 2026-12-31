@@ -5,9 +5,10 @@ Render 2D suavizado para pantallas RGB565 (ILI9341 de 320×240 y otras). Es el r
 cualquier proyecto con pantalla.
 
 - **Texto**: DejaVu Sans proporcional, 4 bits de alfa por píxel, con corrección gamma para letra
-  clara sobre fondo oscuro. 7 estilos (10, 13, 17, 18 y 24 px; normal y negrita). UTF-8, con tildes,
+  clara sobre fondo oscuro. 9 estilos: 8, 10, 13, 17, 18 y 24 px (normal y negrita) y `RELOJ`, de 72 px
+  con solo cifras y `:` (para relojes grandes ocupando poca flash). UTF-8, con tildes,
   ñ, ¿, ¡, ✓, ✗, «» y €.
-- **Iconos**: 32 iconos vectoriales en 24 px y 16 px, teñidos al dibujar.
+- **Iconos**: 35 iconos vectoriales en 24 px y 16 px, teñidos al dibujar.
 - **Formas**: círculo, anillo, rectángulo redondeado, marco y línea, con el borde suavizado y alfa global.
 
 No conoce el panel: dibuja en un búfer en memoria y la mezcla se hace con lo que hay debajo de

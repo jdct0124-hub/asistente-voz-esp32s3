@@ -26,7 +26,7 @@ struct Fuente {
 };
 
 static const int N_GLIFOS = 141;
-static const int N_ESTILOS = 8;
+static const int N_ESTILOS = 9;
 /* Puntos Unicode de los glifos, ordenados. 0..94 son ASCII 32..126. */
 extern const uint16_t CPS[N_GLIFOS];
 extern const Fuente   FUENTES[N_ESTILOS];

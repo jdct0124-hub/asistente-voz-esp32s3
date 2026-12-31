@@ -24,6 +24,7 @@ enum class Estilo : uint8_t {
     TITULO,    /* 17 px negrita: cabeceras */
     ENORME,    /* 24 px negrita: la tecla ampliada, cifras grandes */
     MINI,      /* 8 px: horas, etiquetas diminutas */
+    RELOJ,     /* 72 px, solo cifras y ':' (el resto sale vacio): la hora en reposo */
 };
 
 /* Siguiente punto Unicode de una cadena UTF-8 (avanza s). Una secuencia

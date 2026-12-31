@@ -5,6 +5,7 @@
 #define UI_SCREENS_H
 
 #include "../config/PantallaConfig.h"
+#include "../rutinas/Rutina.h"
 #include "../display/TouchCalib.h"
 #include "KeyboardLayout.h"
 #include "QrCode.h"
@@ -95,6 +96,12 @@ private:
     uint32_t downAt_ = 0, lastLive_ = 0;
     int16_t  downX_ = 0, downY_ = 0;
     bool     longFired_ = false;     /* el mantener ya abrio el detalle */
+    static constexpr int kMaxPills = 6;   /* rutinas encima de las tarjetas (v3.4) */
+    int16_t  pillX_[kMaxPills] = {}, pillW_[kMaxPills] = {};
+    int8_t   pillRut_[kMaxPills] = {};
+    int      nPills_ = 0;
+    uint32_t rutRev_ = 0, flashUntil_ = 0;
+    char     flash_[24] = "";
     bool     dirty_ = true;
 };
 
@@ -205,6 +212,77 @@ private:
     uint8_t  lastTest_ = 0;
     uint32_t tick_ = 0;
     bool     dirty_ = true;
+};
+
+/* ── RELOJ EN REPOSO (v3.4) ── */
+class ClockScreen : public Screen {
+public:
+    void enter(uint32_t now) override;
+    bool needsRender(uint32_t now) override;
+    void render(Frame& f, uint32_t now) override;
+    bool showTabs() const override { return false; }
+    void onTap(int16_t x, int16_t y, uint32_t now) override;
+
+private:
+    uint32_t tick_ = 0;
+    bool     dirty_ = true;
+};
+
+/* ── RUTINAS (v3.4): lista, editor y acciones ── */
+class RoutinesScreen : public Screen {
+public:
+    void enter(uint32_t now) override;
+    bool needsRender(uint32_t now) override;
+    void render(Frame& f, uint32_t now) override;
+    bool showTabs() const override { return phase_ != Phase::TYPE; }
+    void onDown(int16_t x, int16_t y, uint32_t now) override;
+    void onMove(int16_t x, int16_t y, uint32_t now) override;
+    void onHold(uint32_t now) override;
+    void onTap(int16_t x, int16_t y, uint32_t now) override;
+    void onRelease() override;
+    bool canDrag(int16_t x, int16_t y) const override;
+    void onDrag(int16_t dy) override;
+
+private:
+    enum class Phase : uint8_t { LIST, EDIT, PICK, TYPE };
+    struct Item_ {
+        uint8_t tipo;
+        int8_t  idx;
+        int16_t h;
+    };
+    int     items(Item_* out) const;
+    int32_t contentHeight() const;
+    void    clampScroll();
+    void    startEdit(int idx);
+    void    startType(bool nombre);
+    void    toast(const char* msg, uint32_t now);
+    void    tapList(int16_t x, int16_t y, uint32_t now);
+    void    tapEdit(int16_t x, int16_t y, uint32_t now);
+    void    tapPick(int16_t y);
+    void    tapType(int16_t x, int16_t y, uint32_t now);
+    void    renderHeader(Frame& f, const char* title, const char* sub, bool plus);
+    void    renderList(Frame& f);
+    void    renderEdit(Frame& f);
+    void    renderPick(Frame& f);
+    void    renderType(Frame& f);
+
+    Phase           phase_ = Phase::LIST;
+    rutinas::Rutina edit_;
+    int             editIdx_ = 0;
+    int32_t         scroll_ = 0;
+    int             pressed_ = -1;
+    int16_t         downY_ = 0;
+    bool            armed_ = false;
+    uint32_t        armedUntil_ = 0;
+    kb::Layout      kb_{SCREEN_H - kb::kHeight};
+    bool            typingName_ = true;
+    char            buf_[64] = "";
+    size_t          len_ = 0;
+    uint32_t        repeatAt_ = 0, blink_ = 0;
+    char            toast_[140] = "";
+    uint32_t        toastUntil_ = 0;
+    uint32_t        seenRev_ = 0;
+    bool            dirty_ = true;
 };
 
 /* ── CALIBRAR TACTIL: 5 cruces + ajuste afin + prueba ── */

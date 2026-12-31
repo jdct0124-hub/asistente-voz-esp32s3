@@ -18,7 +18,7 @@
 
 #include "../display/Frame.h"
 
-enum class ScreenId : uint8_t { CHAT, DEVICES, STATUS, SETTINGS, CALIB, QR, WIFI };
+enum class ScreenId : uint8_t { CHAT, DEVICES, STATUS, SETTINGS, CALIB, QR, WIFI, RELOJ, RUTINAS };
 
 constexpr int16_t TAB_H = 28;   /* barra de pestanas */
 
@@ -50,6 +50,9 @@ void     go(ScreenId id);
 void     back();            /* a la pantalla de antes del QR */
 ScreenId current();
 void     requestRender();   /* algo externo cambio (p. ej. ajustes por serie) */
+void     refreshTheme();    /* vuelve a aplicar el tema de las preferencias (v3.4) */
+void     sleepNow();        /* muestra ya el reloj de reposo */
+void     wake();            /* del reloj a la pantalla de antes */
 void     injectTap(int16_t x, int16_t y);   /* toque simulado (orden /toque) */
 
 }  // namespace ui

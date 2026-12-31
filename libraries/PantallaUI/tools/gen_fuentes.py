@@ -31,7 +31,9 @@ RAIZ = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SALIDA_H = os.path.join(RAIZ, "src", "gen", "pui_fuentes.h")
 SALIDA_CPP = os.path.join(RAIZ, "src", "gen", "pui_fuentes.cpp")
 
-# (nombre, archivo, tamaño en px, línea base desde arriba de la celda, alto de línea)
+# (nombre, archivo, tamaño en px, línea base desde arriba de la celda, alto de línea[, solo])
+# "solo": si está, únicamente esos caracteres llevan píxeles (los demás quedan
+# vacíos, con su avance): así un estilo enorme para el reloj ocupa poco.
 ESTILOS = [
     ("PEQ",     "DejaVuSans.ttf",      10, 7,  10),
     ("PEQ_N",   "DejaVuSans-Bold.ttf", 10, 7,  10),
@@ -41,6 +43,7 @@ ESTILOS = [
     ("TITULO",  "DejaVuSans-Bold.ttf", 17, 13, 18),
     ("ENORME",  "DejaVuSans-Bold.ttf", 24, 19, 26),
     ("MINI",    "DejaVuSans.ttf",       8, 6,  8),
+    ("RELOJ",   "DejaVuSans.ttf",      72, 56, 76, "0123456789:"),
 ]
 
 EXTRA = "áéíóúñÁÉÍÓÚÑüÜçÇ¿¡°·×÷±²³ºª«»…–—‘’“”€✓✗▸◂←→↑↓•"
@@ -56,8 +59,8 @@ def caracteres():
 
 def glifo(fuente, ch):
     """(ancho, alto, dx, dy, avance, píxeles 0..15)."""
-    P, B = 12, 48
-    im = Image.new("L", (96, 72), 0)
+    P, B = 12, 96
+    im = Image.new("L", (160, 128), 0)
     ImageDraw.Draw(im).text((P, B), ch, font=fuente, fill=255, anchor="ls")
     avance = int(round(fuente.getlength(ch)))
     caja = im.getbbox()
@@ -70,11 +73,15 @@ def glifo(fuente, ch):
 
 def genera(cs):
     tablas = []
-    for nombre, ttf, tam, base, linea in ESTILOS:
+    for estilo in ESTILOS:
+        nombre, ttf, tam, base, linea = estilo[:5]
+        solo = estilo[5] if len(estilo) > 5 else None
         f = ImageFont.truetype(os.path.join(DIR_TTF, ttf), tam)
         datos, meta = [], []
         for ch in cs:
             w, h, dx, dy, av, px = glifo(f, ch)
+            if solo is not None and ch not in solo:
+                w, h, dx, dy, px = 0, 0, 0, 0, []
             off = len(datos)
             for k in range(0, len(px), 2):
                 hi = px[k]

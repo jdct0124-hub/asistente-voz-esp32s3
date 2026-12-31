@@ -1,5 +1,7 @@
 #include "Conversation.h"
 
+#include "../rutinas/Rutinas.h"
+
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <stdio.h>
@@ -87,6 +89,18 @@ bool submit(const char* text, chat::Origin origin) {
     s_origin = origin;
     s_log->add(chat::Author::USER, origin, heard, appClock::minuteOfDay());
     if (echo() && origin != chat::Origin::SERIAL_PORT) Serial.printf("T\xC3\xBA (%s): %s\n", origenTexto(origin), heard);
+
+    /* v3.4: el nombre de una rutina ("buenas noches") la ejecuta entera */
+    rutinas::Resultado rr;
+    if (rutinas::porVoz(heard, rr)) {
+        chat::Message& mr = s_log->add(chat::Author::BOT, chat::Origin::LOCAL, rr.resumen, appClock::minuteOfDay());
+        mr.command = true;
+        mr.failed = rr.hechas != rr.total;
+        s_log->touch();
+        if (echo()) Serial.printf("Asistente: %s\n", rr.resumen);
+        if (origin == chat::Origin::VOICE) Voice::setResult(rr.hechas == rr.total);
+        return true;
+    }
 
     const uint32_t t0 = millis();
     CmdResult r = CommandEngine::run(String(heard), origenTexto(origin));

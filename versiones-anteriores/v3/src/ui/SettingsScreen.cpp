@@ -11,6 +11,7 @@
 #include "../chat/Conversation.h"
 #include "../display/Theme.h"
 #include "../storage/Prefs.h"
+#include "../rutinas/Rutinas.h"
 #include "Draw.h"
 #include "Screens.h"
 
@@ -33,9 +34,10 @@ constexpr int16_t kMinusCx = 224, kPlusCx = 294, kValueCx = 259;
 constexpr int16_t kBottom = H - TAB_H;
 constexpr uint32_t kRepeatDelayMs = 450, kRepeatMs = 110, kArmMs = 3000, kInfoMs = 1000;
 
-enum class Kind : uint8_t { SECTION, STEPPER, TOGGLE, ACTION, INFO, LINK };
+enum class Kind : uint8_t { SECTION, STEPPER, TOGGLE, ACTION, INFO, LINK, ACCENT };
 enum class Id : uint8_t {
-    SEC_RED, WIFI,
+    SEC_RED, WIFI, RUTINAS,
+    SEC_TEMA, MODO, ACENTO, REPOSO, RELOJ_YA,
     SEC_VOZ, WAKE_SENS, LISTEN, RECAL,
     SEC_CHAT, AUTOCAP, SHOW_MS, ECHO, TZ, CLEAR,
     SEC_SYS, CALIB, DEFAULTS, RESTART, INFO_VERSION, INFO_MEM, INFO_WEB
@@ -48,8 +50,14 @@ struct Row {
 };
 
 const Row kRows[] = {
-    {Id::SEC_RED, Kind::SECTION, "RED"},
+    {Id::SEC_RED, Kind::SECTION, "CASA Y RED"},
     {Id::WIFI, Kind::LINK, "Red WiFi"},
+    {Id::RUTINAS, Kind::LINK, "Rutinas"},
+    {Id::SEC_TEMA, Kind::SECTION, "APARIENCIA"},
+    {Id::MODO, Kind::STEPPER, "Modo noche"},
+    {Id::ACENTO, Kind::ACCENT, "Color principal"},
+    {Id::REPOSO, Kind::STEPPER, "Reloj en reposo"},
+    {Id::RELOJ_YA, Kind::ACTION, "Ver el reloj ahora"},
     {Id::SEC_VOZ, Kind::SECTION, "VOZ"},
     {Id::WAKE_SENS, Kind::STEPPER, "Sensibilidad \"Jarvis\""},
     {Id::LISTEN, Kind::ACTION, "Escuchar ahora"},
@@ -92,6 +100,8 @@ void stepperValue(Id id, char* out, size_t cap) {
     const PrefsData& s = prefs::get();
     static const char* const kSens[] = {"baja", "normal", "alta"};
     switch (id) {
+        case Id::MODO: snprintf(out, cap, "%s", theme::nombreModo(prefs::apariencia().modo)); break;
+        case Id::REPOSO: snprintf(out, cap, "%s", theme::nombreReposo(prefs::apariencia().reposo)); break;
         case Id::WAKE_SENS: snprintf(out, cap, "%s", kSens[cfg.wakeSens < 0 ? 0 : cfg.wakeSens > 2 ? 2 : cfg.wakeSens]); break;
         case Id::TZ: snprintf(out, cap, "%+d", s.tzHoras); break;
         default: out[0] = '\0';
@@ -151,6 +161,23 @@ int SettingsScreen::rowAt(int16_t y) const {
 void SettingsScreen::step(int row, int dir) {
     PrefsData s = prefs::get();
     switch (kRows[row].id) {
+        case Id::REPOSO: {   /* nunca, 30 s, 1, 2, 5, 10 min */
+            theme::Apariencia a = prefs::apariencia();
+            const int r = (int)a.reposo + dir;
+            a.reposo = (uint8_t)(r < 0 ? 0 : (r >= theme::kReposos ? theme::kReposos - 1 : r));
+            prefs::setApariencia(a);
+            dirty_ = true;
+            return;
+        }
+        case Id::MODO: {   /* claro -> oscuro -> auto */
+            theme::Apariencia a = prefs::apariencia();
+            const int m = (int)a.modo + dir;
+            a.modo = (theme::Modo)(m < 0 ? 0 : (m > 2 ? 2 : m));
+            prefs::setApariencia(a);
+            ui::refreshTheme();
+            dirty_ = true;
+            return;
+        }
         case Id::TZ:
             s.tzHoras = stepTz(s.tzHoras, dir);
             prefs::set(s);
@@ -189,6 +216,10 @@ void SettingsScreen::action(int row, uint32_t now) {
             return;
         case Id::RECAL: Voice::recalibrate(); break;
         case Id::CALIB: ui::go(ScreenId::CALIB); return;
+        case Id::RELOJ_YA:
+            if (prefs::dirty()) prefs::save();
+            ui::sleepNow();
+            return;
         case Id::CLEAR: conversation::clear(); break;
         case Id::DEFAULTS: prefs::resetDefaults(); appClock::setTimezone(prefs::get().tzHoras); break;
         case Id::RESTART:
@@ -217,17 +248,28 @@ void SettingsScreen::onDown(int16_t x, int16_t y, uint32_t now) {
 
 void SettingsScreen::onHold(uint32_t now) {
     if (pressedRow_ < 0 || !pressedDir_ || !vencido(now, repeatAt_)) return;
-    if (kRows[pressedRow_].id == Id::WAKE_SENS) return;   /* 3 valores: sin repeticion */
+    if (kRows[pressedRow_].id == Id::WAKE_SENS || kRows[pressedRow_].id == Id::MODO) return;   /* 3 valores: sin repeticion */
     step(pressedRow_, pressedDir_);
     repeatAt_ = now + kRepeatMs;
 }
 
-void SettingsScreen::onTap(int16_t, int16_t y, uint32_t now) {
+void SettingsScreen::onTap(int16_t x, int16_t y, uint32_t now) {
     const int row = rowAt(y);
     if (row < 0 || row != pressedRow_) return;
     const Kind k = kRows[row].kind;
     if (k == Kind::LINK) {
-        ui::go(ScreenId::WIFI);
+        ui::go(kRows[row].id == Id::RUTINAS ? ScreenId::RUTINAS : ScreenId::WIFI);
+        return;
+    }
+    if (k == Kind::ACCENT) {   /* circulos de derecha a izquierda, 26 px cada uno */
+        const int i = theme::kAcentos - 1 - (W - 10 - x) / 26;
+        if (i >= 0 && i < theme::kAcentos) {
+            theme::Apariencia a = prefs::apariencia();
+            a.acento = (uint8_t)i;
+            prefs::setApariencia(a);
+            ui::refreshTheme();
+        }
+        dirty_ = true;
         return;
     }
     if (k == Kind::TOGGLE || k == Kind::ACTION) action(row, now);
@@ -269,17 +311,32 @@ void SettingsScreen::render(Frame& f, uint32_t) {
                     break;
                 case Kind::LINK: {   /* Red WiFi: la red actual y una flecha */
                     if (pressed) f.fillRect(0, y, W, h, theme::DIVIDER);
-                    const bool ok = Net::connected();
-                    draw::icon(f, ok ? pui::Icono::WIFI : pui::Icono::WIFI_OFF, 22, y + 15,
+                    const bool rut = r.id == Id::RUTINAS;
+                    const bool ok = rut || Net::connected();
+                    draw::icon(f, rut ? pui::Icono::RELOJ : (ok ? pui::Icono::WIFI : pui::Icono::WIFI_OFF), 22, y + 15,
                                ok ? theme::SEND : theme::DANGER, 16);
                     draw::text(f, 38, y + 8, r.label, theme::TEXT, pui::Estilo::MEDIO);
-                    const String red = Net::ssid();
-                    snprintf(value, sizeof value, "%s", red.length() ? red.c_str() : "sin configurar");
+                    if (rut) {
+                        snprintf(value, sizeof value, "%d", rutinas::count());
+                    } else {
+                        const String red = Net::ssid();
+                        snprintf(value, sizeof value, "%s", red.length() ? red.c_str() : "sin configurar");
+                    }
                     pui::Lienzo L = draw::lienzo(f);
                     const int vw = pui::ancho(value, pui::Estilo::PEQ_N);
                     const int vx = W - 30 - (vw > 150 ? 150 : vw);
                     pui::texto(L, vx, y + 10, value, ok ? theme::VALUE : theme::META, pui::Estilo::PEQ_N, 150);
                     draw::icon(f, pui::Icono::ADELANTE, W - 18, y + 15, theme::META, 16);
+                    break;
+                }
+                case Kind::ACCENT: {   /* los colores principales, el elegido con su aro */
+                    draw::text(f, 12, y + 8, r.label, theme::TEXT, pui::Estilo::MEDIO, 130);
+                    pui::Lienzo L = draw::lienzo(f);
+                    for (int k = 0; k < theme::kAcentos; k++) {
+                        const int cx = W - 23 - (theme::kAcentos - 1 - k) * 26, cy = y + 15;
+                        if (k == theme::acento()) pui::anillo(L, cx, cy, 12, 2.2f, theme::TEXT);
+                        pui::circulo(L, cx, cy, 9, theme::muestraAcento((uint8_t)k));
+                    }
                     break;
                 }
                 case Kind::STEPPER:

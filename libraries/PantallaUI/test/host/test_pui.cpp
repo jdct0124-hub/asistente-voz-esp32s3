@@ -129,6 +129,17 @@ static void testMedidas() {
     CHECK(alto(Estilo::GRANDE) > alto(Estilo::PEQ));
     CHECK(alto(Estilo::MINI) < alto(Estilo::PEQ));
     CHECK(ancho("12:03", Estilo::MINI) < ancho("12:03", Estilo::PEQ));
+    /* RELOJ: cifras enormes; lo que no es cifra no pinta */
+    CHECK(ancho("12:34", Estilo::RELOJ) > 120);
+    CHECK(alto(Estilo::RELOJ) >= 72);
+    {
+        Banco r(200, 90, BLANCO);
+        r.dibuja([&](Lienzo& L) { texto(L, 0, 0, "Hola", NEGRO, Estilo::RELOJ); });
+        CHECK_EQ(r.distintos(BLANCO), 0);
+        r.dibuja([&](Lienzo& L) { texto(L, 0, 0, "12:34", NEGRO, Estilo::RELOJ); });
+        CHECK(r.distintos(BLANCO) > 500);
+        CHECK(r.centinelaIntacto());
+    }
 }
 
 static void testTexto() {

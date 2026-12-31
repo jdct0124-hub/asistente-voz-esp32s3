@@ -4,6 +4,8 @@
 #include "../../devices.h"
 #include "../../net.h"
 #include "../app/Avisos.h"
+#include "../chat/Conversation.h"
+#include "../rutinas/Rutinas.h"
 #include "../display/Theme.h"
 #include "Draw.h"
 #include "Screens.h"
@@ -26,6 +28,9 @@
  *   deslizador (se aplica en vivo), los colores (circulos de 26 px, 2 filas
  *   de 6) y, en motores y cortinas, Sentido y Parar.
  *
+ * Encima de las tarjetas, si hay rutinas, una fila de pildoras: un toque
+ * ejecuta la rutina (v3.4).
+ *
  * Los cambios van por Devices::set*, igual que POST /api/devices/{id}/state:
  * se aplican al GPIO, se guardan solos (devices.json, con retardo) y se
  * publican por MQTT al soltar. Crear o mover dispositivos sigue en la web.
@@ -39,7 +44,8 @@ constexpr int16_t kGap = 8;
 constexpr int16_t kTileW = (W - 3 * kGap) / 2;   /* 148 */
 constexpr int16_t kTileH = 78;
 constexpr int16_t kDetailZone = 40;              /* esquina de arriba a la derecha: abre el detalle */
-constexpr uint32_t kLongPressMs = 550, kLiveMs = 120;
+constexpr uint32_t kLongPressMs = 550, kLiveMs = 120, kFlashMs = 2500;
+constexpr int16_t kStripH = 40;   /* fila de rutinas */
 
 /* detalle */
 constexpr int16_t kPowerCx = 52, kPowerCy = kTop + 62, kPowerR = 30;
@@ -116,8 +122,9 @@ uint16_t colorDe(const Device& d) { return rgb565(d.r, d.g, d.b); }
 /* un color muy claro (blanco, amarillo) necesita el icono oscuro encima */
 bool esClaro(const Device& d) { return (54 * d.r + 183 * d.g + 19 * d.b) / 256 > 170; }
 
+int16_t strip() { return rutinas::count() ? kStripH : 0; }
 int16_t tileX(int i) { return (int16_t)(kGap + (i % 2) * (kTileW + kGap)); }
-int32_t tileY(int i, int32_t scroll) { return kTop + kGap + (i / 2) * (kTileH + kGap) - scroll; }
+int32_t tileY(int i, int32_t scroll) { return kTop + kGap + strip() + (i / 2) * (kTileH + kGap) - scroll; }
 
 }  // namespace
 
@@ -140,6 +147,14 @@ bool DevicesScreen::needsRender(uint32_t now) {
             hash_ = h;
             dirty_ = true;
         }
+    }
+    if (rutinas::revision() != rutRev_) {
+        rutRev_ = rutinas::revision();
+        dirty_ = true;
+    }
+    if (flashUntil_ && now >= flashUntil_) {
+        flashUntil_ = 0;
+        dirty_ = true;
     }
     return dirty_;
 }
@@ -215,6 +230,18 @@ void DevicesScreen::onTap(int16_t x, int16_t y, uint32_t) {
     if (longFired_) return;   /* ya abrio el detalle al mantener */
     Device* d = detailDevice();
     if (!d) {
+        const int32_t sy = kTop + 8 - scroll_;   /* la fila de rutinas */
+        if (strip() && y >= sy && y < sy + 30) {
+            for (int k = 0; k < nPills_; k++)
+                if (x >= pillX_[k] && x < pillX_[k] + pillW_[k]) {
+                    const rutinas::Resultado r = rutinas::ejecutar(pillRut_[k], "desde Equipos");
+                    conversation::addSystem(r.resumen);
+                    snprintf(flash_, sizeof flash_, "%s %d/%d", r.hechas == r.total ? "\xE2\x9C\x93" : "\xE2\x9C\x97", r.hechas, r.total);
+                    flashUntil_ = millis() + kFlashMs;
+                    return;
+                }
+            return;
+        }
         const int i = rowAt(x, y);
         if (i < 0) return;
         Device& dv = *Devices::get(i);
@@ -258,7 +285,7 @@ bool DevicesScreen::canDrag(int16_t, int16_t y) const { return detail_ < 0 && y 
 void DevicesScreen::onDrag(int16_t dy) {
     scroll_ -= dy;
     const int32_t filas = (Devices::count() + 1) / 2;
-    const int32_t total = kGap + filas * (kTileH + kGap), vista = kBottom - kTop;
+    const int32_t total = kGap + strip() + filas * (kTileH + kGap), vista = kBottom - kTop;
     const int32_t maxScroll = total > vista ? total - vista : 0;
     if (scroll_ > maxScroll) scroll_ = maxScroll;
     if (scroll_ < 0) scroll_ = 0;
@@ -320,11 +347,35 @@ void DevicesScreen::renderList(Frame& f) {
         if (y + kTileH + 3 <= kTop || y >= kBottom) continue;
         renderTile(f, *Devices::get(i), tileX(i), (int16_t)y, i == pressed_);
     }
+    /* rutinas: pildoras con su nombre (las que quepan) */
+    nPills_ = 0;
+    if (strip()) {
+        pui::Lienzo P = draw::lienzo(f);
+        const int32_t sy = kTop + 8 - scroll_;
+        int16_t x = kGap;
+        for (int k = 0; k < rutinas::count() && nPills_ < kMaxPills; k++) {
+            const char* nom = rutinas::get(k).nombre;
+            int16_t w = (int16_t)(pui::ancho(nom, pui::Estilo::PEQ_N) + 34);
+            if (w > 150) w = 150;
+            if (x + w > W - kGap) break;
+            if (sy + 30 > kTop && sy < kBottom) {
+                pui::rectRedondeado(P, x, (int)sy, w, 30, 15, theme::PAGE);
+                pui::marcoRedondeado(P, x, (int)sy, w, 30, 15, 1.2f, theme::ROUND_HI);
+                draw::icon(f, pui::Icono::PLAY, x + 15, (int16_t)(sy + 15), theme::SEND, 16);
+                pui::texto(P, x + 27, (int)sy + 10, nom, theme::TEXT, pui::Estilo::PEQ_N, w - 34);
+            }
+            pillX_[nPills_] = x;
+            pillW_[nPills_] = w;
+            pillRut_[nPills_++] = (int8_t)k;
+            x = (int16_t)(x + w + 6);
+        }
+    }
     int on = 0;
     for (uint8_t i = 0; i < Devices::count(); i++) on += encendido(*Devices::get(i));
     renderHeader(f, "Equipos", nullptr, false);
     char sub[48];
-    if (avisos::count()) snprintf(sub, sizeof sub, "\xC2\xA1mira Estado!");
+    if (flashUntil_) snprintf(sub, sizeof sub, "Rutina %s", flash_);
+    else if (avisos::count()) snprintf(sub, sizeof sub, "\xC2\xA1mira Estado!");
     else snprintf(sub, sizeof sub, "%d de %u activos", on, Devices::count());
     pui::Lienzo L = draw::lienzo(f);
     pui::textoDerecha(L, W - 42, 12, sub, avisos::count() ? theme::CHIP : theme::HEADER_SUB, pui::Estilo::PEQ);

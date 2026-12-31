@@ -38,6 +38,8 @@ uint32_t unicodeDe(uint8_t g) {
         case 0x87: return 0x00E7;
         case 0xFB: return 0x2713;   /* check */
         case 0xFA: return 0x00B7;   /* punto medio */
+        case 0xAE: return 0x00AB;   /* comillas angulares */
+        case 0xAF: return 0x00BB;
         default: return g < 0x80 ? g : '?';
     }
 }
@@ -172,7 +174,7 @@ void toggle(Frame& f, int16_t x, int16_t y, bool on) {
     pui::rectRedondeado(L, x, y + 2, 34, 14, 7, on ? theme::SEND : theme::SWITCH_OFF);
     const float kx = on ? x + 25.0f : x + 9.0f;
     pui::circulo(L, kx, y + 10.0f, 7.5f, theme::CARD_SHADOW, 90);   /* sombra del pomo */
-    pui::circulo(L, kx, y + 9.0f, 7.0f, theme::PAGE);
+    pui::circulo(L, kx, y + 9.0f, 7.0f, theme::KNOB);
 }
 
 void roundButton(Frame& f, int16_t cx, int16_t cy, char sign, bool pressed) {
@@ -192,7 +194,7 @@ void slider(Frame& f, int16_t x, int16_t y, int16_t w, int pct, bool active) {
     const float kx = x + 8.0f + fill;
     if (active) pui::circulo(L, kx, y + 10.0f, 13.0f, theme::SEND, 50);   /* halo al arrastrar */
     pui::circulo(L, kx, y + 11.0f, 8.5f, theme::CARD_SHADOW, 90);
-    pui::circulo(L, kx, y + 10.0f, 8.0f, theme::PAGE);
+    pui::circulo(L, kx, y + 10.0f, 8.0f, theme::KNOB);
     pui::anillo(L, kx, y + 10.0f, 8.0f, 2.0f, theme::SEND);
 }
 
