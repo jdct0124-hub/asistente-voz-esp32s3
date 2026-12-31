@@ -1,4 +1,35 @@
-# Asistente de Voz Smart Home — ESP32-S3 (v4: pantalla + Jarvis)
+# Asistente de Voz Smart Home — ESP32-S3 (v5)
+
+> **v5: un solo código para los dos perfiles** y el paso de prototipo a producto
+> (ver [`docs/AUDITORIA_COMERCIAL.md`](docs/AUDITORIA_COMERCIAL.md), sección 9).
+>
+> | Perfil | Qué es | Compilar |
+> |---|---|---|
+> | `voz` (`CON_LLM=0`) | voz + reglas, sin LLM (lo que era la v3) | `tools\compilar.ps1 -Perfil voz -Puerto COM5` |
+> | `llm` (`CON_LLM=1`) | además Jarvis, el LLM en la placa (lo que era la v4) | `tools\compilar.ps1 -Perfil llm -Puerto COM5` y `tools/grabar_modelo.py COM5` |
+>
+> Novedades de la v5:
+> - **Web con PIN:** la web pide el PIN de 6 cifras que muestra la pantalla (QR y Ajustes → Seguridad). Las sesiones van en una cookie `HttpOnly; SameSite=Strict`, y con el `Content-Type` JSON obligatorio y la comprobación del origen se corta el CSRF. `/audio.wav` y «grabar 5 s» solo existen con `MODO_SERVICIO=1`.
+> - **TLS de verdad:** wit.ai, Adafruit IO (ahora MQTT por el 8883) y la OTA comprueban el certificado contra las CAs del core. Los búferes de mbedTLS van a la PSRAM.
+> - **OTA firmada con vuelta atrás:** paquetes `.avota` (ECDSA P-256, `tools/firmar_ota.py`), desde la web o desde una URL HTTPS. Si la versión nueva se cae antes de 60 s, vuelve la anterior.
+> - **Robustez:**
+>   - watchdog de 20 s en `loop()` y en la voz;
+>   - **modo seguro** tras 3 reinicios malos seguidos, y causas de reinicio guardadas;
+>   - arranque sin esperar a la WiFi.
+> - **Salidas seguras:** tras un corte de luz todo arranca **apagado**, salvo los equipos marcados «recuperar último estado». Además el nivel de reposo se escribe antes de configurar el pin, así que los relés activos en bajo ya no dan un pulso.
+> - **Portal con clave WPA2** propia de cada placa (en la pantalla). Se cierra solo a los 10 min si hay red guardada y nadie lo usa.
+> - **Restablecer de fábrica** (Ajustes, web o BOOT 10 s), **número de serie**, **prueba de fábrica** (`/fabrica` por serie).
+> - **Motor de órdenes con tests en el PC**:
+>   - ya no cambia *otro* equipo cuando el nombrado no puede hacer la orden;
+>   - «todas las luces» ya no enciende el ventilador;
+>   - entiende los colores en femenino.
+> - Una sola publicación MQTT (`Devices::onChange`), con el nivel real y como mucho una por segundo.
+> - Tests del PC: `sh test/host/run_tests.sh` (los dos perfiles). Integración continua en `.github/workflows/ci.yml`.
+> - Producción, privacidad y manual: [`docs/PRODUCCION.md`](docs/PRODUCCION.md), [`docs/PRIVACIDAD.md`](docs/PRIVACIDAD.md), [`docs/MANUAL.md`](docs/MANUAL.md).
+>
+> Particiones v5: `app0`/`app1` (OTA), `spiffs` igual que antes (se conservan los equipos), `model` (WakeNet, 1 MB) y `llm` (2,9 MB, en `0xD10000`). **Con el perfil `llm`, vuelve a grabar el modelo** con `tools/grabar_modelo.py`, porque la partición se movió.
+
+# Documentación de la v4 (sigue vigente)
 
 > **Para retomar el trabajo:** lee [`docs/CONTINUAR_MEJORAS.md`](docs/CONTINUAR_MEJORAS.md): estado, cómo compilar y probar, reglas y pendientes.
 
@@ -550,8 +581,8 @@ la fuente de los dispositivos y la placa.
 - wit.ai: si no responde, el ciclo termina con *error* y el asistente sigue vivo;
   «Probar conexión» distingue token inválido (401) de falta de red.
 - El token de wit.ai solo sale de la placa como «…últimos 4 caracteres».
-- La interfaz no tiene autenticación: está pensada para tu LAN. No la expongas a
-  internet abriendo puertos en el router.
+- v5: la web pide un PIN y usa sesiones (ver arriba). Aun así, no la expongas a
+  internet abriendo puertos en el router: no lleva HTTPS.
 
 ---
 

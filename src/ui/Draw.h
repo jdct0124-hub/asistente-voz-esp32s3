@@ -19,6 +19,8 @@
 #include "../display/Frame.h"
 #include "KeyboardLayout.h"
 
+constexpr int16_t HEADER_H = 34;   /* alto de la cabecera de todas las pantallas */
+
 namespace draw {
 
 pui::Lienzo lienzo(Frame& f);
@@ -78,6 +80,33 @@ void signalBars(Frame& f, int16_t x, int16_t y, int pct, uint16_t on, uint16_t o
 
 /* El teclado de kb::Layout (chat y contrasena WiFi). pressed = tecla bajo el dedo. */
 void keyboard(Frame& f, kb::Layout& k, int pressed, bool sendEnabled = true);
+
+/* v5 (Q5): la cabecera de las pantallas de segundo nivel, una sola vez.
+ * Antes cada pantalla tenia su renderHeader con variaciones minimas. */
+struct Cabecera {
+    const char* titulo;
+    const char* sub = nullptr;       /* segunda linea, pequena */
+    bool        atras = true;        /* flecha a la izquierda */
+    const char* derecha = nullptr;   /* texto pequeno a la derecha ("paso 1 de 3") */
+    bool        conIcono = false;    /* icono de accion a la derecha (+, refrescar) */
+    pui::Icono  icono{};
+    int         ladoIcono = 16;
+};
+void header(Frame& f, const Cabecera& c);
+
+/* Aviso flotante abajo, unos segundos (Q5: antes copiado en dos pantallas). */
+class Toast {
+public:
+    void mostrar(const char* msg, uint32_t now, uint32_t ms);
+    bool vencio(uint32_t now);         /* true una vez, al desaparecer: hay que redibujar */
+    bool visible() const { return hasta_ != 0; }
+    void ocultar() { hasta_ = 0; }
+    void render(Frame& f, int16_t yAbajo) const;
+
+private:
+    char     msg_[140] = "";
+    uint32_t hasta_ = 0;
+};
 
 }  // namespace draw
 

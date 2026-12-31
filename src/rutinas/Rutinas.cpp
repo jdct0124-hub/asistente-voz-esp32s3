@@ -7,7 +7,7 @@
 #include <time.h>
 
 #include "../../command_engine.h"
-#include "../../net.h"
+
 #include "../app/Clock.h"
 #include "../chat/Conversation.h"
 
@@ -52,11 +52,6 @@ bool escribir() {
     return LittleFS.rename(tmp, kArchivo);
 }
 
-void publicar(const CmdResult& r) {
-    /* como Conversation: el estado del dispositivo tocado, por MQTT si lo hay */
-    if (!r.ok || r.dispositivo.length() == 0 || r.dispositivo == "todos") return;
-    Net::mqttPublishDevice(r.dispositivo.c_str(), r.intencion != "apagar", 100);
-}
 
 }  // namespace
 
@@ -144,8 +139,7 @@ Resultado ejecutar(int i, const char* motivo) {
     const Rutina& r = s_r[i];
     out.total = r.n;
     for (int k = 0; k < r.n; k++) {
-        const CmdResult c = CommandEngine::run(String(r.acciones[k]), "rutina");
-        publicar(c);
+        const CmdResult c = CommandEngine::run(String(r.acciones[k]), "rutina");   /* MQTT: Devices::onChange */
         if (c.ok) out.hechas++;
         else Serial.printf("[rutinas] \"%s\": %s\n", r.acciones[k], c.mensaje.c_str());
     }

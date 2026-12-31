@@ -1,8 +1,8 @@
 # Continuar con las mejoras
 
-Estado del proyecto a **30 de diciembre de 2026** y lo necesario para retomarlo: qué se hizo en las
-rondas de interfaz (v3.3 / v4.1) y de temas, reposo y rutinas (v3.4 / v4.2), cómo se compila y se prueba, qué reglas hay que respetar y qué
-queda pendiente, por prioridad.
+Estado del proyecto a **31 de diciembre de 2026** y lo necesario para retomarlo. Desde la **v5** hay
+**un solo código** para los dos perfiles: con LLM (Jarvis) y sin él. Las carpetas v3 y v4 quedan
+congeladas como historia.
 
 ---
 
@@ -10,56 +10,42 @@ queda pendiente, por prioridad.
 
 | Qué | En este repo | Carpeta de trabajo en el PC |
 |---|---|---|
-| **v4.2** (pantalla + LLM "Jarvis") | raíz del repo | `Documentos/Arduino/ESP32S3/AsistenteVozESP32S3_v4` |
-| **v3.4** (pantalla, sin LLM) | `versiones-anteriores/v3` | `Documentos/Arduino/ESP32S3/AsistenteVozESP32S3_v3` |
+| **v5** (los dos perfiles, `CON_LLM`) | raíz del repo | `Documentos/Arduino/ESP32S3/AsistenteVozESP32S3_v5` |
+| v3.5 y v4.3 (congeladas) | `versiones-anteriores/v3`, historial de git | `..._v3`, `..._v4` |
 | Librería **PantallaUI** | `libraries/PantallaUI` | `Documentos/Arduino/libraries/PantallaUI` |
-| Render original (Calculadora_S3) | — | `Documentos/Arduino/CALCULADORA 74HC165/Calculadora_S3/src/hal/aa.*` |
+| Clave privada de la OTA | **nunca** | `%USERPROFILE%\.asistente-ota\clave_privada.pem` |
 
-**En la placa** (ESP32-S3 N16R8, ILI9341 2,8" táctil, puerto **COM5** con CH343) está cargada la
-**v3.4**. La v4.2 compila, pero no se ha subido.
-
-> En el repo, la v3 vive en una carpeta llamada `v3`. Arduino exige que la carpeta se llame como el
-> `.ino`, así que para compilarla hay que copiarla a una carpeta `AsistenteVozESP32S3_v3`.
+**En la placa** (ESP32-S3 N16R8, ILI9341 2,8" táctil, **COM5**) está la **v5.0.0, perfil `voz`**, grabada y probada el 2026-12-31 (ver la sección 9 de `AUDITORIA_COMERCIAL.md`). Su NVS se limpió de datos de otros firmwares con `/nvs limpiar`.
 
 ---
 
 ## 2. Compilar, subir y probar
 
-```sh
-# arduino-cli no está en el PATH: es el que trae el IDE
-CLI="/c/Program Files/Arduino IDE/resources/app/lib/backend/resources/arduino-cli.exe"
-FQBN="esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=default,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB"
-
-"$CLI" compile -u -p COM5 --fqbn "$FQBN" .      # compilar y subir (core esp32 3.3.11)
+```powershell
+tools\compilar.ps1 -Perfil voz -Puerto COM5       # sin LLM; -Perfil llm con Jarvis
+tools\compilar.ps1 -Perfil voz -Firmar            # además, el paquete OTA .avota
+tools\compilar.ps1 -Perfil voz -Servicio          # con /audio.wav (solo en el banco)
 ```
 
-- **Librerías**: ArduinoJson 7, Adafruit MQTT, Adafruit ILI9341 / GFX y **PantallaUI**. Copia
-  `libraries/PantallaUI` a `Documentos/Arduino/libraries/` (o crea un enlace) antes de compilar.
-- **Particiones**: v3 y v4 comparten las posiciones de `spiffs` (dispositivos) y `model` (WakeNet).
-  Pasar de una a otra no borra nada. La partición `llm` de v4 es la `app1` de v3 (sin usar).
-- **Tests de host** (PC, sin placa). El `run_tests.sh` pide `-fsanitize=undefined`, y el MinGW de este
-  PC no trae `libubsan`, así que se compila a mano:
-
-  ```sh
-  # v3
-  g++ -std=c++17 -O2 -Wall -Wextra -Werror -DHOST_TEST -o t.exe test/host/test_main.cpp \
-      src/chat/Utf8Text.cpp src/chat/ChatLog.cpp src/ui/KeyboardLayout.cpp src/storage/PrefsData.cpp && ./t.exe
-  # v4: añade test/host/test_q8_chat.cpp y src/llm/*.cpp, y ejecuta  ./t.exe test/host/fixtures
-  # PantallaUI
-  g++ -std=c++17 -Wall -Wextra -Werror -o p.exe libraries/PantallaUI/test/host/test_pui.cpp \
-      libraries/PantallaUI/src/pui_*.cpp libraries/PantallaUI/src/gen/pui_*.cpp && ./p.exe
-  ```
-
-- **Ver la pantalla sin mirarla**: `tools/captura.py` vuelca el framebuffer por serie a PNG, y `/toque X Y`
-  simula toques:
-
-  ```sh
-  export MSYS_NO_PATHCONV=1 PYTHONIOENCODING=utf-8   # Git Bash: si no, "/ir" llega como ruta de Windows
-  python tools/captura.py COM5 equipos.png "/ir equipos" "/toque 300 55"
-  ```
-
-  Cada orden tiene una pausa de 0,6 s. Para esperas más largas (un escaneo WiFi), usa un script propio
-  con `time.sleep`.
+- `--jobs 1` siempre: este PC tiene poca RAM libre y Windows mata las compilaciones en paralelo.
+- Las versiones exactas del core y de las librerías están en `sketch.yaml`. La CI
+  (`.github/workflows/ci.yml`) compila los dos perfiles y pasa los tests en cada push.
+- **Tests de host:** `sh test/host/run_tests.sh` compila dos veces (`CON_LLM=1` y `0`). Usa UBSan si
+  el compilador lo trae. Cubre:
+  - los modelos puros;
+  - las sesiones de la web;
+  - el historial de reinicios;
+  - los paquetes OTA;
+  - **el motor de órdenes real** (`test_comandos.cpp`, con `test/host/shim`).
+- **Ver la pantalla sin mirarla**: `tools/captura.py` vuelca el framebuffer por serie a PNG, y
+  `/toque X Y` simula toques (Git Bash: `export MSYS_NO_PATHCONV=1 PYTHONIOENCODING=utf-8`, y la ruta
+  del PNG en formato Windows).
+- **Consola serie**:
+  - `/diag`: serie, reinicios y memoria;
+  - `/wit`: prueba TLS;
+  - `/fabrica`: prueba de fábrica;
+  - `/restablecer BORRAR`.
+- **Prueba larga (A5):** `python tools/prueba_larga.py COM5 --horas 72`.
 
 ---
 
@@ -106,24 +92,35 @@ El tipo **Personalizado** (capacidades a mano) y **cambiar los pines** de un equ
 
 ---
 
+### 3d. v5: un solo código y paso a producto
+
+Todo lo de las fases 1 y 2 de `docs/AUDITORIA_COMERCIAL.md`. El estado de cada punto está en su
+sección 9.
+
+---
+
 ## 4. Reglas para seguir trabajando
 
-1. **v3 y v4 comparten archivos.** Estos son idénticos en las dos y se editan a la vez (o se copian):
-   `net.*`, `src/ui/Draw.*`, `DevicesScreen.cpp`, `WifiScreen.cpp`, `KeyboardLayout.*`, `Utf8Text.*`,
-   `Theme.*`, `Ui.h`, `Clock.*`, `ClockScreen.cpp`, `RoutinesScreen.cpp`, `NewDeviceScreen.cpp`,
-   `src/rutinas/*`, `src/equipos/*`, `test/host/test_ui_v33.h`, `test_tema.h`, `test_rutinas.h`, `test_equipos.h`. Estos difieren por el LLM y se parchean en las dos:
-   `ChatScreen.cpp`, `Screens.h`, `SettingsScreen.cpp`, `StatusScreen.cpp`, `Ui.cpp`, `Prefs.cpp`,
-   `Conversation.cpp`, `App.cpp`.
+1. **Un solo código.** Lo que solo existe con el LLM va detrás de `CON_LLM` (`src/config/Perfil.h`).
+   Sin LLM, `llmTask` es `LlmTaskStub.cpp` y `Conversation` manda todo a las reglas. No vuelvas a
+   copiar carpetas.
 2. **Nada de fuentes 6×8 ni de `fillCircle`/`fillRoundRect` nuevos en la interfaz**: usa `draw::` o
-   `pui::`. El suavizado mezcla con lo que ya hay en el `Frame`, así que se dibuja de atrás adelante.
-3. **Fuentes e iconos se generan**, no se editan: `libraries/PantallaUI/tools/gen_fuentes.py` (añade
-   caracteres en `EXTRA`) y `gen_iconos.py` (dibuja con las primitivas y añade a `ICONOS`). Necesitan
-   Pillow y matplotlib. `src/gen/` no se toca a mano.
-4. **Nada que bloquee en `loop()`**: la pantalla, las órdenes de voz y la web comparten ese hilo.
-   Esperas largas, por pasos o en una tarea.
-5. **Credenciales**: la clave WiFi nunca se muestra ni se registra en el log. La escrita en pantalla
-   se borra de la RAM (`WifiScreen::wipe`) al enviarla o al salir.
-6. Sube `FW_VERSION` en `config.h` con cada cambio que se cargue en la placa.
+   `pui::`. Cabecera: `draw::header`. Avisos: `draw::Toast`.
+3. **Fuentes e iconos se generan**, no se editan (`libraries/PantallaUI/tools`).
+4. **Nada que bloquee en `loop()` más de unos segundos.** Hay un watchdog de 20 s
+   (`WDT_TIMEOUT_MS`). Una espera larga va por pasos o en su tarea; si no hay más remedio, llama a
+   `esp_task_wdt_reset()`.
+5. **Credenciales:**
+   - la clave WiFi nunca se muestra ni va al log;
+   - quien escriba en `cfg.witToken` o en `cfg.wakeMode` lo hace con un `Settings::Bloqueo`;
+   - la tarea de voz lee con `Settings::copiarToken` y `Settings::modoVoz`.
+6. **Estado de los equipos:** solo por `Devices::set*`. Ellos avisan a MQTT (`Devices::onChange`).
+   No llames a MQTT a mano.
+7. **Web:** las rutas nuevas van con `protegido(...)` en `api.cpp`. Las de banco, detrás de
+   `MODO_SERVICIO`.
+8. **TLS:** cada cliente seguro pasa por `tls::configurar()`. Nunca `setInsecure()`.
+9. Sube `FW_VERSION` en `config.h` con cada cambio que se cargue en la placa. La OTA rechaza las
+   versiones iguales o más viejas salvo que se fuerce.
 
 ---
 
@@ -131,19 +128,14 @@ El tipo **Personalizado** (capacidades a mano) y **cambiar los pines** de un equ
 
 | # | Qué | Por qué | Esfuerzo |
 |---|---|---|---|
-| P1 | **`CONNECT_TIMEOUT_MS` duplicado**: `Adafruit_MQTT.h` lo redefine a 6000 y `net.cpp` usa ese valor, no los 15 s de `config.h` | cada intento WiFi dura 6 s; con routers lentos puede fallar sin necesidad | bajo: renombrar a `WIFI_CONNECT_TIMEOUT_MS` |
-| P1 | Probar en la placa el **cambio a una red real** desde Ajustes, y el **portal** | camino feliz y portal sin verificar en hardware | bajo |
-| P2 | Rutinas: probar una **con hora** en la placa y mostrar en el reloj de reposo la próxima | el programador solo se ha probado en el host | bajo |
-| P2 | Rutinas en la **web** (API `/api/rutinas`) | hoy solo se editan en la pantalla | medio |
-| P2 | **Unificar v3 y v4** en un solo código con `#define CON_LLM 0/1` (o la interfaz como librería) | hoy cada cambio se hace dos veces; es fácil que diverjan | medio |
-| P2 | `run_tests.sh`: usar `-fsanitize` solo si el compilador lo soporta | en este PC el script falla al enlazar | bajo |
-| P2 | Equipos: **avisar si una orden falla** (`Devices::set*` devuelven `bool`) y estado "pendiente" | hoy un fallo no se ve en la tarjeta | bajo |
-| P2 | **Medir el tiempo de fotograma** con PantallaUI (ms por render, `Frame::lastPixels`) | el suavizado lee y escribe PSRAM por píxel; no se ha medido | bajo |
-| P2 | Equipos: **editar** uno ya creado desde la pantalla (nombre y pines, con `Devices::update`) y tipo Personalizado | hoy solo en la web | medio |
-| P3 | Equipos **agrupados por habitación** | hace falta un campo `room` en `devices.json` y en la web | medio |
-| P3 | Pasar a PantallaUI lo que queda con primitivas clásicas: pico de las burbujas, puntos de "escribiendo" (v4), pantalla de calibración, arranque (`display::text`) | coherencia visual | bajo |
-| P3 | `Net::begin()` sigue esperando en el arranque (escaneo + hasta 3 intentos) | el arranque tarda con el router caído; mostrar el progreso en pantalla | bajo |
-| P4 | Token de wit.ai desde la pantalla | se decidió dejarlo en la web (unos 32 caracteres en un táctil resistivo) | — |
+| P1 | **Decidir C5**: backend propio o voz sin internet (MultiNet) | sin eso cada cliente necesita cuentas de wit.ai y Adafruit | alto (decisión de producto) |
+| P1 | **Prueba de 72 h** con `tools/prueba_larga.py` | confirma o descarta A5 (fragmentación) | bajo (esperar) |
+| P1 | Perfil `llm`: compilar y probar en la placa (regrabar el modelo, la partición `llm` se movió) | este PC se queda sin RAM al compilarlo | medio |
+| P2 | **Secure Boot + Flash Encryption** (`docs/PRODUCCION.md`) | quema eFuses: en fabricación | alto |
+| P2 | Q2: componente `CampoTexto` para los 4 teclados (Chat, WiFi, Rutinas, Nuevo equipo) | duplicado; la clave WiFi tendría `wipe()` en un solo sitio | medio |
+| P2 | Q7: mover los módulos de la raíz (`net`, `api`, `voice`...) a `src/` y un `clang-format` común | dos estilos en el mismo proyecto | medio |
+| P2 | Rutinas en la web (`/api/rutinas`); editar un equipo desde la pantalla | hoy no se puede | medio |
+| P3 | Equipos agrupados por habitación | campo `room` | medio |
 
 ---
 

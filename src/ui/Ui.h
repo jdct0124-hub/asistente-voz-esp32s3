@@ -18,7 +18,7 @@
 
 #include "../display/Frame.h"
 
-enum class ScreenId : uint8_t { CHAT, DEVICES, STATUS, SETTINGS, CALIB, QR, WIFI, RELOJ, RUTINAS, NUEVO_EQUIPO };
+enum class ScreenId : uint8_t { CHAT, DEVICES, STATUS, SETTINGS, CALIB, QR, WIFI, RELOJ, RUTINAS, NUEVO_EQUIPO, EQUIPO };
 
 constexpr int16_t TAB_H = 28;   /* barra de pestanas */
 

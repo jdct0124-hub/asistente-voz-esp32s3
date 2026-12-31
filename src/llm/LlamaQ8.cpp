@@ -1,3 +1,5 @@
+#include "../config/Perfil.h"
+#if CON_LLM   /* sin LLM no se compila (ver Perfil.h) */
 /* Arduino compila con -Os; este bucle es el 90 % del tiempo del modelo. */
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize("O3")
@@ -246,3 +248,5 @@ float* ModelQ8::forward(int token, int pos) {
 }
 
 }  // namespace llm
+
+#endif  // CON_LLM

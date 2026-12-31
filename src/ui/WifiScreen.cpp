@@ -150,11 +150,7 @@ void WifiScreen::beginTyping(bool askName, const char* ssid) {
 
 void WifiScreen::onDown(int16_t x, int16_t y, uint32_t now) {
     if (phase_ == Phase::TYPING && y >= kb_.origin()) {
-        pressed_ = kb_.hit(x, y);
-        if (pressed_ >= 0 && kb_.key(pressed_).action == kb::Action::BACKSPACE) {
-            erase();
-            repeatAt_ = now + 450;
-        }
+        if (kb::apoyar(kb_, x, y, now, pressed_, repeatAt_)) erase();
     } else if (phase_ == Phase::LIST) {
         pressed_ = rowAt(y);
     }
@@ -162,19 +158,11 @@ void WifiScreen::onDown(int16_t x, int16_t y, uint32_t now) {
 }
 
 void WifiScreen::onMove(int16_t x, int16_t y, uint32_t) {
-    if (phase_ != Phase::TYPING || pressed_ < 0 || kb_.key(pressed_).action == kb::Action::BACKSPACE) return;
-    const int k = kb_.hit(x, y);
-    if (k >= 0 && k != pressed_ && kb_.key(k).action != kb::Action::BACKSPACE) {
-        pressed_ = k;
-        dirty_ = true;
-    }
+    if (phase_ == Phase::TYPING && kb::deslizar(kb_, x, y, pressed_)) dirty_ = true;
 }
 
 void WifiScreen::onHold(uint32_t now) {
-    if (phase_ != Phase::TYPING || pressed_ < 0 || kb_.key(pressed_).action != kb::Action::BACKSPACE) return;
-    if ((int32_t)(now - repeatAt_) < 0) return;
-    erase();
-    repeatAt_ = now + 80;
+    if (phase_ == Phase::TYPING && kb::repetir(kb_, now, pressed_, repeatAt_)) erase();
 }
 
 char* WifiScreen::field(size_t*& len, size_t& cap) {
@@ -251,9 +239,8 @@ void WifiScreen::onTap(int16_t x, int16_t y, uint32_t now) {
         }
         case Phase::TYPING: {
             if (y >= kb_.origin()) {
-                if (pressed_ < 0 || kb_.key(pressed_).action == kb::Action::BACKSPACE) return;
                 char out[8];
-                switch (kb_.press(pressed_, out, sizeof out, now)) {
+                switch (kb::levantar(kb_, pressed_, out, sizeof out, now)) {
                     case kb::Action::CHAR:
                     case kb::Action::SPACE: type(out, now); break;
                     case kb::Action::SEND: submit(now); break;
@@ -298,15 +285,11 @@ void WifiScreen::onDrag(int16_t dy) {
 /* ── dibujo ───────────────────────────────────────────────────────────── */
 
 void WifiScreen::renderHeader(Frame& f, const char* title, const char* sub, bool refresh) {
-    f.fillRect(0, 0, W, HEADER_H, theme::HEADER);
-    draw::backArrow(f, 16, 17, theme::HEADER_TEXT);
-    if (sub) {
-        draw::text(f, 32, 2, title, theme::HEADER_TEXT, pui::Estilo::MEDIO_N, W - 84);
-        draw::text(f, 32, 20, sub, theme::HEADER_SUB, pui::Estilo::PEQ, W - 84);
-    } else {
-        draw::text(f, 32, 8, title, theme::HEADER_TEXT, pui::Estilo::TITULO, W - 84);
-    }
-    if (refresh) draw::icon(f, pui::Icono::REFRESCAR, W - 22, 17, theme::HEADER_TEXT, 16);
+    draw::Cabecera c{title};
+    c.sub = sub;
+    c.conIcono = refresh;
+    c.icono = pui::Icono::REFRESCAR;
+    draw::header(f, c);
 }
 
 void WifiScreen::spinner(Frame& f, int16_t cx, int16_t cy, int16_t r, uint32_t now, uint16_t color) {

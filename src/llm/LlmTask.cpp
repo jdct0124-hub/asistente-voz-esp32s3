@@ -1,3 +1,5 @@
+#include "../config/Perfil.h"
+#if CON_LLM   /* sin LLM: LlmTaskStub.cpp */
 #include "LlmTask.h"
 
 #include <Arduino.h>
@@ -191,3 +193,5 @@ float lastTokPerSec() { return s_lastTps.load(); }
 uint32_t stackFree() { return s_task ? uxTaskGetStackHighWaterMark(s_task) : 0; }
 
 }  // namespace llmTask
+
+#endif  // CON_LLM

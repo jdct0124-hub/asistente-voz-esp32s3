@@ -35,7 +35,7 @@ namespace Net {
   // wit.ai
   bool witTest(String &detalle);        // GET /message con el token actual
 
-  // MQTT (Adafruit IO), opcional: publica estado de dispositivos si hay cuenta.
-  void mqttPublishDevice(const char *name, bool on, int nivel);
+  // MQTT (Adafruit IO, TLS), opcional: publica el estado de los dispositivos
+  // si hay cuenta. Lo dispara Devices::onChange, nadie mas tiene que llamarlo.
   bool mqttConnected();
 }

@@ -2,7 +2,11 @@
 #include <esp_heap_caps.h>
 #include <stdio.h>
 
+#include "../../api.h"
+#include "../../config.h"
 #include "../../net.h"
+#include "../app/App.h"
+#include "../app/Fabrica.h"
 #include "../../settings.h"
 #include "../../voice.h"
 #include "../app/Clock.h"
@@ -41,7 +45,8 @@ enum class Id : uint8_t {
     SEC_LLM, USE_LLM, CONF, TEMP, TOKENS, STATS,
     SEC_VOZ, WAKE_SENS, LISTEN, RECAL,
     SEC_CHAT, AUTOCAP, ECHO, TZ, CLEAR,
-    SEC_SYS, CALIB, DEFAULTS, RESTART, INFO_MODEL, INFO_SPEED, INFO_MEM, INFO_WEB
+    SEC_SEG, INFO_PIN, LOGOUT, FACTORY,
+    SEC_SYS, CALIB, DEFAULTS, RESTART, INFO_VERSION, INFO_SERIE, INFO_MODEL, INFO_SPEED, INFO_MEM, INFO_WEB
 };
 
 struct Row {
@@ -59,27 +64,40 @@ const Row kRows[] = {
     {Id::ACENTO, Kind::ACCENT, "Color principal"},
     {Id::REPOSO, Kind::STEPPER, "Reloj en reposo"},
     {Id::RELOJ_YA, Kind::ACTION, "Ver el reloj ahora"},
+#if CON_LLM
     {Id::SEC_LLM, Kind::SECTION, "JARVIS (MODELO EN LA PLACA)"},
     {Id::USE_LLM, Kind::TOGGLE, "Interpretar con el modelo"},
     {Id::CONF, Kind::STEPPER, "Confianza m\xC3\xADnima"},
     {Id::TEMP, Kind::STEPPER, "Temperatura (charla)"},
     {Id::TOKENS, Kind::STEPPER, "M\xC3\xA1x. tokens"},
     {Id::STATS, Kind::TOGGLE, "Mostrar LLM / reglas"},
+#endif
     {Id::SEC_VOZ, Kind::SECTION, "VOZ"},
     {Id::WAKE_SENS, Kind::STEPPER, "Sensibilidad \"Jarvis\""},
     {Id::LISTEN, Kind::ACTION, "Escuchar ahora"},
     {Id::RECAL, Kind::ACTION, "Recalibrar micr\xC3\xB3" "fono"},
     {Id::SEC_CHAT, Kind::SECTION, "CHAT"},
     {Id::AUTOCAP, Kind::TOGGLE, "May\xC3\xBAscula autom\xC3\xA1tica"},
+#if !CON_LLM
+    {Id::STATS, Kind::TOGGLE, "Mostrar lo que tard\xC3\xB3"},
+#endif
     {Id::ECHO, Kind::TOGGLE, "Copiar chat por serie"},
     {Id::TZ, Kind::STEPPER, "Zona horaria (UTC)"},
     {Id::CLEAR, Kind::ACTION, "Borrar chat"},
+    {Id::SEC_SEG, Kind::SECTION, "SEGURIDAD"},
+    {Id::INFO_PIN, Kind::INFO, "PIN para la web"},
+    {Id::LOGOUT, Kind::ACTION, "Cerrar sesiones web"},
+    {Id::FACTORY, Kind::ACTION, "Restablecer de f\xC3\xA1" "brica"},
     {Id::SEC_SYS, Kind::SECTION, "SISTEMA"},
     {Id::CALIB, Kind::ACTION, "Calibrar t\xC3\xA1" "ctil"},
     {Id::DEFAULTS, Kind::ACTION, "Valores por defecto"},
     {Id::RESTART, Kind::ACTION, "Reiniciar"},
+    {Id::INFO_VERSION, Kind::INFO, "Versi\xC3\xB3n"},
+    {Id::INFO_SERIE, Kind::INFO, "N\xC3\xBAmero de serie"},
+#if CON_LLM
     {Id::INFO_MODEL, Kind::INFO, "Modelo"},
     {Id::INFO_SPEED, Kind::INFO, "\xC3\x9Altima velocidad"},
+#endif
     {Id::INFO_MEM, Kind::INFO, "Memoria libre"},
     {Id::INFO_WEB, Kind::INFO, "Web"},
 };
@@ -122,6 +140,12 @@ void stepperValue(Id id, char* out, size_t cap) {
 void infoValue(Id id, char* out, size_t cap) {
     const llmTask::Info& i = llmTask::info();
     switch (id) {
+        case Id::INFO_VERSION:
+            snprintf(out, cap, "v%s \xC2\xB7 %s%s", FW_VERSION, CON_LLM ? "con Jarvis" : "motor de reglas",
+                     app::modoSeguro() ? " \xC2\xB7 MODO SEGURO" : "");
+            break;
+        case Id::INFO_SERIE: snprintf(out, cap, "%s", fabrica::numeroSerie()); break;
+        case Id::INFO_PIN: snprintf(out, cap, "%s \xC2\xB7 %d vinculados", Api::pin(), Api::sesiones()); break;
         case Id::INFO_MODEL:
             if (i.ok) snprintf(out, cap, "%.2f M \xC2\xB7 %u KB", i.params / 1e6f, (unsigned)(i.modelBytes / 1024));
             else snprintf(out, cap, "no cargado");
@@ -142,7 +166,9 @@ void infoValue(Id id, char* out, size_t cap) {
     }
 }
 
-bool peligrosa(Id id) { return id == Id::CLEAR || id == Id::DEFAULTS || id == Id::RESTART; }
+bool peligrosa(Id id) {
+    return id == Id::CLEAR || id == Id::DEFAULTS || id == Id::RESTART || id == Id::LOGOUT || id == Id::FACTORY;
+}
 
 }  // namespace
 
@@ -254,6 +280,8 @@ void SettingsScreen::action(int row, uint32_t now) {
             delay(100);
             ESP.restart();
             break;
+        case Id::LOGOUT: Api::cerrarSesiones(); break;
+        case Id::FACTORY: fabrica::restablecer(); break;
         default: break;
     }
     dirty_ = true;

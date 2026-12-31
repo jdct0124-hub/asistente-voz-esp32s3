@@ -3,7 +3,9 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <LittleFS.h>
+#include <Preferences.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <stdio.h>
 
 #include "../../api.h"
@@ -20,11 +22,15 @@
 #include "../display/Theme.h"
 #include "../display/Touch.h"
 #include "../llm/LlmTask.h"
+#include "../net/Tls.h"
+#include "../ota/Ota.h"
 #include "../serial/SerialConsole.h"
 #include "../storage/Prefs.h"
 #include "../ui/Ui.h"
 #include "Avisos.h"
 #include "Clock.h"
+#include "Fabrica.h"
+#include "Historial.h"
 
 namespace app {
 
@@ -33,6 +39,33 @@ namespace {
 constexpr char kBackup[] = "/devices_v3_backup.json";
 int16_t s_bootY = 40;
 bool    s_ui = false;
+bool    s_seguro = false;
+bool    s_estableAnotado = false;
+historial::Datos s_hist;
+constexpr char kDiagNs[] = "diag", kDiagKey[] = "hist";
+
+void guardarHistorial() {
+    Preferences p;
+    if (p.begin(kDiagNs, false)) {
+        p.putBytes(kDiagKey, &s_hist, sizeof s_hist);
+        p.end();
+    }
+}
+
+const char* nombreCausa(uint8_t r) {
+    switch (r) {
+        case ESP_RST_POWERON: return "encendido";
+        case ESP_RST_SW: return "por software";
+        case ESP_RST_EXT: return "pin EN";
+        case ESP_RST_PANIC: return "PANIC (excepcion)";
+        case ESP_RST_INT_WDT: return "WATCHDOG de interrupciones";
+        case ESP_RST_TASK_WDT: return "WATCHDOG de tareas";
+        case ESP_RST_WDT: return "WATCHDOG";
+        case ESP_RST_BROWNOUT: return "BROWNOUT (cayo la alimentacion)";
+        case ESP_RST_DEEPSLEEP: return "sueno profundo";
+        default: return "otro";
+    }
+}
 
 /* Una linea del log de arranque, en la TFT (directo, aun sin framebuffer) y por serie. */
 void bootLine(const char* what, const char* result, bool ok) {
@@ -54,7 +87,7 @@ void bootDisplay() {
     const bool ok = display::begin();
     display::tft().fillScreen(theme::HEADER);
     char title[40];
-    snprintf(title, sizeof title, "Jarvis v%s", FW_VERSION);
+    snprintf(title, sizeof title, PERFIL_NOMBRE " v%s", FW_VERSION);
     display::text(12, 12, title, theme::HEADER_TEXT, theme::HEADER, 2);
     char v[24];
     snprintf(v, sizeof v, ok ? "OK (0x%02X)" : "SIN LECTURA (0x%02X)", display::modeRegister());
@@ -74,7 +107,7 @@ void bootDevices() {
             while ((n = in.read(buf, sizeof buf)) > 0) out.write(buf, n);
         }
     }
-    Devices::begin();
+    Devices::begin(s_seguro);
     char v[48];
     snprintf(v, sizeof v, "%u cargados", Devices::count());
     bool todos = true;
@@ -99,6 +132,7 @@ void bootDevices() {
 }
 
 void bootModel() {
+#if CON_LLM
     const bool ok = llmTask::begin();
     const llmTask::Info& i = llmTask::info();
     char v[48];
@@ -106,23 +140,30 @@ void bootModel() {
     else snprintf(v, sizeof v, "NO: solo reglas");
     bootLine("Modelo Jarvis", v, ok);
     if (!ok) avisos::add(i.error);
+#endif
 }
 
-/* Por que se reinicio la placa: un panic o el watchdog no deben pasar desapercibidos. */
+/* Por que se reinicio la placa: un panic o el watchdog no deben pasar desapercibidos.
+ * v5 (A3): cada causa se guarda (las 8 ultimas) y, con varias malas seguidas,
+ * se arranca en modo seguro en vez de entrar en un bucle de reinicios. */
 void bootReset() {
     const esp_reset_reason_t r = esp_reset_reason();
-    const char* n;
-    bool malo = true;
-    switch (r) {
-        case ESP_RST_POWERON: n = "encendido"; malo = false; break;
-        case ESP_RST_SW: n = "por software"; malo = false; break;
-        case ESP_RST_EXT: n = "pin EN"; malo = false; break;
-        case ESP_RST_PANIC: n = "PANIC (excepcion)"; break;
-        case ESP_RST_INT_WDT: n = "WATCHDOG de interrupciones"; break;
-        case ESP_RST_TASK_WDT: n = "WATCHDOG de tareas"; break;
-        case ESP_RST_WDT: n = "WATCHDOG"; break;
-        case ESP_RST_BROWNOUT: n = "BROWNOUT (cayo la alimentacion)"; break;
-        default: n = "otro"; break;
+    const char* n = nombreCausa((uint8_t)r);
+    const bool malo = r != ESP_RST_POWERON && r != ESP_RST_SW && r != ESP_RST_EXT && r != ESP_RST_DEEPSLEEP;
+    {
+        Preferences p;
+        if (p.begin(kDiagNs, true)) {
+            if (p.getBytes(kDiagKey, &s_hist, sizeof s_hist) != sizeof s_hist) s_hist = historial::Datos{};
+            p.end();
+        }
+        historial::sanear(s_hist);
+    }
+    s_seguro = historial::registrar(s_hist, (uint8_t)r, malo);
+    guardarHistorial();
+    if (s_seguro) {
+        bootLine("MODO SEGURO", "salidas apagadas, sin voz", false);
+        avisos::add("MODO SEGURO: la placa se reinici\xC3\xB3 varias veces seguidas. Salidas apagadas y voz parada. "
+                    "Actualiza o restablece desde Ajustes, o reinicia para salir.");
     }
     char v[64];
     snprintf(v, sizeof v, "%s (%d)", n, (int)r);
@@ -139,7 +180,7 @@ void bootReset() {
 void setup() {
     Serial.begin(115200);
     delay(300);
-    Serial.printf("\n=== %s v%s (pantalla + Jarvis) ===\n", FW_NAME, FW_VERSION);
+    Serial.printf("\n=== %s v%s (%s) ===\n", FW_NAME, FW_VERSION, CON_LLM ? "pantalla + Jarvis" : "pantalla, sin LLM");
     deselectSpiDevices();
     bootDisplay();
     bootReset();
@@ -155,21 +196,20 @@ void setup() {
     Settings::load();
     bootDevices();
     rutinas::begin();
-    bootLine("Voz", Voice::begin() ? "OK" : "ERROR", true);
-    bootLine("WiFi", "conectando...", true);
-    s_bootY -= 13;
-    Net::begin();   /* puede tardar si la red no responde: abre el portal */
-    bootLine("WiFi", Net::connected() ? Net::ip().c_str() : "portal " AP_SSID, Net::connected());
+    if (!s_seguro) bootLine("Voz", Voice::begin() ? "OK" : "ERROR", true);
+    tls::begin();
+    Net::begin();   /* v5: no espera; si no conecta, loop() abre el portal */
+    bootLine("WiFi", cfg.ssid.length() ? "conectando..." : "sin red: portal " AP_SSID, cfg.ssid.length() > 0);
     Api::begin();
-    bootModel();
+    ota::begin();
+    if (!s_seguro) bootModel();
 
-    const bool listo = Net::connected() && cfg.witToken.length() > 0;
-    Voice::setEnabled(listo);
-    if (Net::connected()) Serial.printf("Web: http://%s  |  http://%s.local\n", Net::ip().c_str(), HOSTNAME);
-    if (cfg.wakeMode == "offline" && !Voice::offlineReady())
+    Voice::setEnabled(false);   /* loop() la enciende cuando haya red y token */
+    if (cfg.wakeMode == "offline" && !Voice::offlineReady() && !s_seguro)
         avisos::add("No hay modelo de \"Jarvis\" (particion model vacia): solo se escucha con el boton del micro. "
                     "Graba tools/flash_models.ps1");
-    if (Net::connected() && !listo) avisos::add("Falta el token de wit.ai: config\xC3\xBAralo en la web, Ajustes > wit.ai");
+    if (cfg.witToken.length() == 0) avisos::add("Falta el token de wit.ai: config\xC3\xBAralo en la web, Ajustes > wit.ai");
+    Serial.printf("[boot] serie %s  hw %s  PIN web: %s\n", fabrica::numeroSerie(), HW_VERSION, Api::pin());
 
     conversation::begin();
     serialConsole::begin();
@@ -180,6 +220,27 @@ void setup() {
     } else {
         bootLine("SISTEMA", "SIN FRAMEBUFFER: solo serie y web", false);
     }
+
+    /* v5 (A2): watchdog de tareas tambien para loop(). El core lo alimenta al
+     * final de cada vuelta; si una vuelta pasa de WDT_TIMEOUT_MS, reinicio. */
+    esp_task_wdt_config_t wdt = {};
+    wdt.timeout_ms = WDT_TIMEOUT_MS;
+    wdt.idle_core_mask = 1 << 0;   /* como el core: vigila tambien la tarea IDLE del nucleo 0 */
+    wdt.trigger_panic = true;
+    esp_task_wdt_reconfigure(&wdt);
+    enableLoopWDT();
+}
+
+bool modoSeguro() { return s_seguro; }
+
+void causasReinicio(char* out, unsigned cap) {
+    out[0] = '\0';
+    for (int i = 0; i < historial::kCausas; i++) {
+        const uint8_t c = historial::causa(s_hist, i);
+        if (c == 0xFF) break;
+        if (i) strlcat(out, ", ", cap);
+        strlcat(out, nombreCausa(c), cap);
+    }
 }
 
 void loop() {
@@ -188,16 +249,23 @@ void loop() {
     Devices::loop();
     rutinas::loop();   /* las rutinas con hora */
 
-    /* Texto listo de la tarea de voz -> Jarvis (siempre en este hilo). */
+    /* Texto listo de la tarea de voz -> conversacion (siempre en este hilo). */
     String texto;
     bool manual;
     if (Voice::popText(texto, manual) && !conversation::submit(texto.c_str(), chat::Origin::VOICE))
         Voice::setResult(false);
 
-    static uint32_t chk = 0;   /* escucha solo con red y token, como en v3 */
+    static uint32_t chk = 0;   /* escucha solo con red, hora y token */
     if (millis() - chk > 2000) {
         chk = millis();
-        Voice::setEnabled(Net::connected() && cfg.witToken.length() > 0);
+        Voice::setEnabled(!s_seguro && Net::connected() && tls::horaValida() && cfg.witToken.length() > 0);
+    }
+    ota::loop();
+    fabrica::vigilarBoton(millis());
+    if (!s_estableAnotado && millis() > historial::kEstableMs) {   /* 2 min sin caerse: la racha vuelve a 0 */
+        s_estableAnotado = true;
+        historial::estable(s_hist);
+        guardarHistorial();
     }
 
     serialConsole::poll();

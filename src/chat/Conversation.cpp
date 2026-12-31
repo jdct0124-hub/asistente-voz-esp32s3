@@ -11,7 +11,7 @@
 
 #include "../../command_engine.h"
 #include "../../devices.h"
-#include "../../net.h"
+
 #include "../../voice.h"
 #include "../app/Clock.h"
 #include "../config/PantallaConfig.h"
@@ -71,15 +71,6 @@ const char* origenTexto(chat::Origin o) {
 
 bool echo() { return prefs::get().serialEcho || s_origin == chat::Origin::SERIAL_PORT; }
 
-void publicar(const CmdResult& r) {   /* lo que hacia el loop de v3 tras cada orden */
-    if (!r.ok || !r.devId) return;
-    Device* d = Devices::byId(r.devId);
-    if (!d) return;
-    const int nivel = (d->caps & CAP_BRIGHTNESS) ? d->brightness
-                    : (d->caps & CAP_POSITION)   ? d->position
-                    : (d->caps & CAP_SPEED)      ? d->speed : 100;
-    Net::mqttPublishDevice(d->name, d->on, nivel);
-}
 
 /* Ejecuta la orden del LLM o, si toca, las reglas sobre la frase original. */
 CmdResult resolver(const char* cmd, const char* original, float conf, chat::Via& via) {
@@ -116,11 +107,10 @@ void terminarVoz(bool ok) {
     if (s_origin == chat::Origin::VOICE) Voice::setResult(ok);
 }
 
-/* Sin LLM: el comportamiento de v3. */
+/* Sin LLM (perfil CON_LLM=0, modelo sin cargar o desactivado): solo las reglas. */
 void soloReglas(const char* text) {
     const uint32_t t0 = millis();
-    CmdResult r = CommandEngine::run(String(text), origenTexto(s_origin));
-    publicar(r);
+    CmdResult r = CommandEngine::run(String(text), origenTexto(s_origin));   /* MQTT: Devices::onChange */
     char msg[200];
     snprintf(msg, sizeof msg, "%s %s", r.ok ? "\xE2\x9C\x93" : "\xE2\x9C\x97", r.mensaje.c_str());
     chat::Message& m = s_log->add(chat::Author::BOT, chat::Origin::LOCAL, msg, appClock::minuteOfDay());
@@ -128,14 +118,16 @@ void soloReglas(const char* text) {
     m.failed = !r.ok;
     m.ms = (uint16_t)(millis() - t0);
     anotar("", r.mensaje.c_str(), chat::Via::RULES, r.ok, 0.0f, millis() - t0);
-    if (echo()) Serial.printf("Jarvis: %s\n", msg);
+    if (echo()) Serial.printf(PERFIL_NOMBRE ": %s\n", msg);
     terminarVoz(r.ok);
 }
 
 void welcome() {
     const llmTask::Info& i = llmTask::info();
     char msg[128];
-    if (i.ok) {
+    if (!CON_LLM) {
+        snprintf(msg, sizeof msg, "Asistente listo: %u dispositivos", Devices::count());
+    } else if (i.ok) {
         snprintf(msg, sizeof msg, "Jarvis listo: modelo de %.1f M par\xC3\xA1metros en la placa, %u dispositivos",
                  i.params / 1e6f, Devices::count());
     } else {
@@ -182,7 +174,7 @@ bool submit(const char* text, chat::Origin origin) {
         mr.via = chat::Via::RULES;
         mr.failed = rr.hechas != rr.total;
         s_log->touch();
-        if (echo()) Serial.printf("Asistente: %s\n", rr.resumen);
+        if (echo()) Serial.printf(PERFIL_NOMBRE ": %s\n", rr.resumen);
         if (origin == chat::Origin::VOICE) Voice::setResult(rr.hechas == rr.total);
         return true;
     }
@@ -234,7 +226,6 @@ void poll() {
         const char* cmd = s_cmd[0] == ' ' ? s_cmd + 1 : s_cmd;
         if (e.command && e.stop != (uint8_t)llm::ChatSession::Stop::CANCELLED) {
             CmdResult r = resolver(cmd, s_heard, e.confidence, via);
-            publicar(r);
             ok = r.ok;
             char msg[200];
             snprintf(msg, sizeof msg, "%s %s", ok ? "\xE2\x9C\x93" : "\xE2\x9C\x97", r.mensaje.c_str());
@@ -255,7 +246,7 @@ void poll() {
             s_log->touch();
         }
         if (echo()) {
-            Serial.printf("Jarvis: %s\n", target ? m->text : "");
+            Serial.printf(PERFIL_NOMBRE ": %s\n", target ? m->text : "");
             if (e.command) Serial.printf("  [LLM: \"%s\" confianza %.0f%%, %s, %u ms, %.1f tok/s]\n", cmd,
                                          e.confidence * 100, via == chat::Via::LLM ? "orden del LLM" : "reglas", ms,
                                          e.tokPerSec);

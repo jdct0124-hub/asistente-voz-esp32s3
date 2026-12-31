@@ -38,7 +38,7 @@ struct GpioInfo {
 };
 
 // Solo se listan los GPIO que existen fisicamente en el S3 (0..21, 26..48).
-static const GpioInfo GPIO_TABLA[] = {
+inline const GpioInfo GPIO_TABLA[] = {   // inline: una sola copia aunque lo incluyan varios .cpp
   { 0,  GPIO_RESERVADO, "BOOT (strapping)" },
   { 1,  GPIO_OK,        "ADC1" },
   { 2,  GPIO_OK,        "ADC1" },
@@ -85,7 +85,7 @@ static const GpioInfo GPIO_TABLA[] = {
   { 47, GPIO_OK,        "" },
   { 48, GPIO_SISTEMA,   "LED RGB de estado" },
 };
-static const size_t GPIO_TABLA_N = sizeof(GPIO_TABLA) / sizeof(GPIO_TABLA[0]);
+inline constexpr size_t GPIO_TABLA_N = sizeof(GPIO_TABLA) / sizeof(GPIO_TABLA[0]);
 
 inline const GpioInfo *gpioInfo(int pin) {
   for (size_t i = 0; i < GPIO_TABLA_N; i++)

@@ -1,0 +1,46 @@
+# Integracion continua (M7): en cada push y pull request
+#   1. los tests de host (logica pura + motor de ordenes), con UBSan, en los dos perfiles
+#   2. el firmware de los dos perfiles (con y sin LLM) con el core y las librerias fijados
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests-host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests de host (CON_LLM=1 y 0)
+        run: sh test/host/run_tests.sh
+
+  firmware:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        perfil: [voz, llm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Core y librerias (las versiones de sketch.yaml)
+        run: |
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.3.11 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli lib install "ArduinoJson@7.4.3" "Adafruit MQTT Library@2.5.9" "Adafruit ILI9341@1.6.3" \
+                                  "Adafruit GFX Library@1.12.6" "Adafruit BusIO@1.17.4"
+      - name: Compilar (${{ matrix.perfil }})
+        run: |
+          # arduino-cli exige que la carpeta se llame como el .ino
+          mkdir -p "$RUNNER_TEMP/AsistenteVozESP32S3_v5"
+          rsync -a --exclude .git --exclude versiones-anteriores ./ "$RUNNER_TEMP/AsistenteVozESP32S3_v5/"
+          LLM=$([ "${{ matrix.perfil }}" = llm ] && echo 1 || echo 0)
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:PSRAM=opi,CDCOnBoot=default,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB" \
+            --libraries libraries --build-path build \
+            --build-property "compiler.cpp.extra_flags=-DCON_LLM=$LLM -DMODO_SERVICIO=0" \
+            --warnings default "$RUNNER_TEMP/AsistenteVozESP32S3_v5"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.perfil }}
+          path: build/AsistenteVozESP32S3_v5.ino.bin

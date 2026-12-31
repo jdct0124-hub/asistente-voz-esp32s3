@@ -9,7 +9,16 @@
 #include "net.h"
 #include "voice.h"
 #include "web_ui.h"
+#include "src/app/App.h"
+#include "src/app/Fabrica.h"
+#include "src/ota/Ota.h"
+#include "src/web/Sesiones.h"
+#include <Preferences.h>
 #include <WebServer.h>
+#include <esp_heap_caps.h>
+#include <esp_random.h>
+#include <nvs.h>
+#include <esp_task_wdt.h>
 #include <uri/UriBraces.h>
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -18,24 +27,174 @@ namespace {
 
 WebServer server(HTTP_PORT);
 
+// --- sesiones (C1) ---------------------------------------------------------------
+uint32_t aleatorio() { return esp_random(); }
+sesiones::Control control(aleatorio);
+constexpr char kSesNs[] = "web", kSesKey[] = "ses";
+
+void guardarSesiones() {
+  if (!control.cambioPendiente()) return;
+  Preferences p;
+  bool ok = p.begin(kSesNs, false);
+  if (ok) {
+    ok = p.putBytes(kSesKey, &control.guardado(), sizeof(sesiones::Guardado)) == sizeof(sesiones::Guardado);
+    p.end();
+  }
+  if (ok) control.guardadoHecho();
+  else Serial.println("[web] ERROR: no se pudieron guardar las sesiones en NVS");
+}
+
+void cargarSesiones() {
+  sesiones::Guardado g;
+  Preferences p;
+  if (p.begin(kSesNs, true)) {
+    if (p.getBytes(kSesKey, &g, sizeof g) == sizeof g) control.cargar(g);
+    p.end();
+  }
+  Serial.printf("[web] %d navegadores vinculados\n", control.activas());
+}
+
+// Mismo origen: si el navegador manda Origin, tiene que ser esta placa.
+bool origenPropio() {
+  if (!server.hasHeader("Origin")) return true;   // curl, apps: sin Origin
+  String o = server.header("Origin"), h = server.header("Host");
+  return o == "http://" + h;
+}
+
+// Un cuerpo de texto plano no dispara la comprobacion previa (preflight) del
+// navegador; exigir JSON obliga a ella, y como no se responde con CORS, otra
+// web no puede mandarlo.
+bool cuerpoJson() {
+  if (server.method() == HTTP_GET) return true;
+  if (!server.hasArg("plain")) return true;        // sin cuerpo (p. ej. /restart)
+  return server.header("Content-Type").startsWith("application/json");
+}
+
+void sendErr(const String &msg, int code);
+
+// Envuelve un manejador: sesion valida + mismo origen + JSON.
+std::function<void()> protegido(void (*h)()) {
+  return [h]() {
+    if (!origenPropio()) return sendErr("Origen no permitido", 403);
+    if (!control.valida(server.header("Cookie").c_str())) {
+      server.send(401, "application/json",
+                  "{\"ok\":false,\"auth\":true,\"error\":\"Escribe el PIN que aparece en la pantalla\"}");
+      return;
+    }
+    if (!cuerpoJson()) return sendErr("Content-Type debe ser application/json", 415);
+    h();
+  };
+}
+
 // --- helpers -------------------------------------------------------------------
 void sendJson(const JsonDocument &doc, int code = 200) {
   String out; serializeJson(doc, out);
   server.send(code, "application/json", out);
 }
 void sendOk()  { server.send(200, "application/json", "{\"ok\":true}"); }
-void sendErr(const String &msg, int code = 400) {
+void sendErr(const String &msg, int code) {
   JsonDocument d; d["ok"] = false; d["error"] = msg; sendJson(d, code);
 }
 bool readBody(JsonDocument &doc) {
   DeserializationError e = deserializeJson(doc, server.arg("plain"));
-  if (e) { sendErr("JSON invalido"); return false; }
+  if (e) { sendErr("JSON invalido", 400); return false; }
   return true;
 }
-void publishMqtt(const Device &d) {
-  int nivel = (d.caps & CAP_BRIGHTNESS) ? d.brightness : (d.caps & CAP_POSITION) ? d.position : (d.caps & CAP_SPEED) ? d.speed : 100;
-  Net::mqttPublishDevice(d.name, d.on, nivel);
+void sendErr(const String &msg) { sendErr(msg, 400); }
+
+// --- emparejamiento ----------------------------------------------------------------
+void hAuthGet() {
+  JsonDocument d;
+  d["paired"] = control.valida(server.header("Cookie").c_str());
+  d["espera"] = control.esperaRestanteMs(millis()) / 1000;
+  sendJson(d);
 }
+
+void hAuthPost() {
+  if (!origenPropio() || !cuerpoJson()) return sendErr("Origen o formato no permitido", 403);
+  JsonDocument b; if (!readBody(b)) return;
+  char token[sesiones::kTokenHex + 1];
+  const sesiones::Intento r = control.probarPin(b["pin"] | "", millis(), token);
+  if (r == sesiones::Intento::ESPERA) {
+    JsonDocument d; d["ok"] = false; d["espera"] = control.esperaRestanteMs(millis()) / 1000;
+    d["error"] = "Demasiados intentos: espera un poco"; return sendJson(d, 429);
+  }
+  if (r == sesiones::Intento::MAL) return sendErr("PIN incorrecto", 401);
+  guardarSesiones();
+  server.sendHeader("Set-Cookie", String(sesiones::kCookie) + "=" + token +
+                    "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict");
+  sendOk();
+}
+
+void hLogout() { control.cerrarTodas(); guardarSesiones(); sendOk(); }
+
+// --- OTA (C2) ------------------------------------------------------------------------
+void hOtaEstado() {
+  const ota::Estado e = ota::estado();
+  JsonDocument d;
+  static const char *const kFase[] = { "libre", "recibiendo", "listo", "error" };
+  d["fase"] = kFase[(int)e.fase]; d["hechos"] = e.hechos; d["total"] = e.total;
+  d["version"] = e.version; d["msg"] = e.msg; d["actual"] = FW_VERSION;
+  d["disponible"] = ota::disponible(); d["pendienteValidar"] = ota::pendienteDeValidar();
+  sendJson(d);
+}
+
+bool otaAutorizada = false;   // la sesion se comprueba al empezar la subida
+
+void hOtaSubida() {           // cada trozo del multipart
+  HTTPUpload &u = server.upload();
+  esp_task_wdt_reset();       // 1,5 MB por WiFi tardan mas que el watchdog
+  if (u.status == UPLOAD_FILE_START) {
+    otaAutorizada = origenPropio() && control.valida(server.header("Cookie").c_str());
+    if (otaAutorizada) ota::empezar(server.hasArg("forzar"));
+  } else if (u.status == UPLOAD_FILE_WRITE && otaAutorizada) {
+    ota::recibir(u.buf, u.currentSize);
+  } else if (u.status == UPLOAD_FILE_END && otaAutorizada) {
+    ota::terminar();
+  } else if (u.status == UPLOAD_FILE_ABORTED && otaAutorizada) {
+    ota::abortar("subida cortada");
+  }
+}
+
+void hOtaFin() {
+  if (!otaAutorizada) {
+    server.send(401, "application/json", "{\"ok\":false,\"auth\":true,\"error\":\"Escribe el PIN de la pantalla\"}");
+    return;
+  }
+  hOtaEstado();
+}
+
+void hOtaUrl() {
+  JsonDocument b; if (!readBody(b)) return;
+  if (!ota::desdeUrl(b["url"] | "", b["forzar"] | false)) return sendErr(ota::estado().msg);
+  sendOk();
+}
+
+// --- diagnostico y fabrica ---------------------------------------------------------
+void hDiag() {
+  JsonDocument d;
+  d["serie"] = fabrica::numeroSerie(); d["fw"] = FW_VERSION; d["hw"] = HW_VERSION;
+  d["perfil"] = CON_LLM ? "llm" : "voz"; d["uptime"] = millis() / 1000;
+  d["modoSeguro"] = app::modoSeguro();
+  char causas[200]; app::causasReinicio(causas, sizeof causas); d["reinicios"] = causas;
+  d["heapInterno"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  d["heapInternoMin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  d["bloqueInterno"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  d["psram"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  d["sesiones"] = control.activas();
+  nvs_stats_t nvs;
+  if (nvs_get_stats(nullptr, &nvs) == ESP_OK) { d["nvsUsadas"] = nvs.used_entries; d["nvsLibres"] = nvs.free_entries; }
+  sendJson(d);
+}
+
+void hFactoryReset() {
+  JsonDocument b; if (!readBody(b)) return;
+  if (strcmp(b["confirm"] | "", "BORRAR") != 0) return sendErr("Falta confirm:\"BORRAR\"");
+  sendOk();
+  delay(300);
+  fabrica::restablecer();
+}
+
 
 // --- rutas ----------------------------------------------------------------------
 void hRoot() {
@@ -46,7 +205,7 @@ void hRoot() {
 
 void hStatus() {
   JsonDocument d;
-  d["fw"] = FW_VERSION; d["uptime"] = millis() / 1000;
+  d["fw"] = FW_VERSION; d["uptime"] = millis() / 1000; d["servicio"] = MODO_SERVICIO != 0;
   d["heap"] = ESP.getFreeHeap(); d["psram"] = ESP.getFreePsram();
   JsonObject w = d["wifi"].to<JsonObject>();
   w["mode"] = Net::mode() == NET_PORTAL ? "portal" : "sta";
@@ -111,7 +270,6 @@ void hDeviceState() {
   if (!b["spd"].isNull())           ok &= Devices::setSpeed(*d, b["spd"].as<int>());
   if (!b["dir"].isNull())           ok &= Devices::setDirection(*d, b["dir"].as<bool>());
   if (!ok) return sendErr("El dispositivo no tiene esa capacidad");
-  publishMqtt(*d);
   JsonDocument out; Devices::toJson(*d, out.to<JsonObject>()); sendJson(out);
 }
 
@@ -172,6 +330,7 @@ void hSettingsGet() {
 
 void hSettingsPut() {
   JsonDocument b; if (!readBody(b)) return;
+  Settings::Bloqueo cerrojo;   // A8: la tarea de voz lee token y modo a la vez
   if (!b["wit"].isNull())     { String t = b["wit"].as<String>(); t.trim(); if (t.length()) cfg.witToken = t; }
   if (!b["witLang"].isNull())   cfg.witLang = b["witLang"].as<String>();
   if (!b["aioUser"].isNull()) { cfg.aioUser = b["aioUser"].as<String>(); cfg.aioUser.trim(); }
@@ -195,7 +354,6 @@ void hWitTest() {
 }
 
 void hListen()  { Voice::listenNow(); sendOk(); }
-void hRecord()  { Voice::recordSample(); sendOk(); }
 void hRecal()   { Voice::recalibrate(); sendOk(); }
 
 void hCommand() {
@@ -203,12 +361,14 @@ void hCommand() {
   String text = b["text"] | "";
   if (text.length() == 0) return sendErr("Falta el texto");
   CmdResult r = CommandEngine::run(text, "web");
-  if (r.ok && r.devId) { Device *d = Devices::byId(r.devId); if (d) publishMqtt(*d); }
   JsonDocument d;
   d["ok"] = r.ok; d["entendido"] = r.entendido; d["texto"] = r.texto; d["dispositivo"] = r.dispositivo;
   d["intencion"] = r.intencion; d["parametro"] = r.parametro; d["mensaje"] = r.mensaje;
   sendJson(d);
 }
+
+#if MODO_SERVICIO
+void hRecord()  { Voice::recordSample(); sendOk(); }
 
 void hAudioWav() {
   size_t datos; const uint8_t *buf = Voice::audio(datos);
@@ -247,6 +407,7 @@ void hAudioWav() {
     if (!server.client().connected()) break;
   }
 }
+#endif  // MODO_SERVICIO
 
 void hRestart() { sendOk(); delay(300); ESP.restart(); }
 
@@ -265,34 +426,50 @@ void hNotFound() {
 namespace Api {
 
 void begin() {
+  cargarSesiones();
+  control.nuevoPin();
   server.on("/", HTTP_GET, hRoot);
-  server.on("/api/status", HTTP_GET, hStatus);
-  server.on("/api/devices", HTTP_GET, hDevicesGet);
-  server.on("/api/devices", HTTP_POST, hDevicesPost);
-  server.on(UriBraces("/api/devices/{}"), HTTP_PUT, hDevicePut);
-  server.on(UriBraces("/api/devices/{}"), HTTP_DELETE, hDeviceDelete);
-  server.on(UriBraces("/api/devices/{}/state"), HTTP_POST, hDeviceState);
-  server.on("/api/gpio", HTTP_GET, hGpio);
-  server.on("/api/wifi/scan", HTTP_GET, hWifiScan);
-  server.on("/api/wifi/connect", HTTP_POST, hWifiConnect);
-  server.on("/api/wifi/test", HTTP_GET, hWifiTest);
-  server.on("/api/wifi/disconnect", HTTP_POST, hWifiDisconnect);
-  server.on("/api/settings", HTTP_GET, hSettingsGet);
-  server.on("/api/settings", HTTP_PUT, hSettingsPut);
-  server.on("/api/wit/test", HTTP_POST, hWitTest);
-  server.on("/api/assistant/listen", HTTP_POST, hListen);
-  server.on("/api/assistant/record", HTTP_POST, hRecord);
-  server.on("/api/assistant/recalibrate", HTTP_POST, hRecal);
-  server.on("/api/assistant/command", HTTP_POST, hCommand);
-  server.on("/audio.wav", HTTP_GET, hAudioWav);
-  server.on("/api/system/restart", HTTP_POST, hRestart);
+  server.on("/api/auth", HTTP_GET, hAuthGet);
+  server.on("/api/auth", HTTP_POST, hAuthPost);
+  server.on("/api/auth/logout", HTTP_POST, protegido(hLogout));
+  server.on("/api/status", HTTP_GET, protegido(hStatus));
+  server.on("/api/devices", HTTP_GET, protegido(hDevicesGet));
+  server.on("/api/devices", HTTP_POST, protegido(hDevicesPost));
+  server.on(UriBraces("/api/devices/{}"), HTTP_PUT, protegido(hDevicePut));
+  server.on(UriBraces("/api/devices/{}"), HTTP_DELETE, protegido(hDeviceDelete));
+  server.on(UriBraces("/api/devices/{}/state"), HTTP_POST, protegido(hDeviceState));
+  server.on("/api/gpio", HTTP_GET, protegido(hGpio));
+  server.on("/api/wifi/scan", HTTP_GET, protegido(hWifiScan));
+  server.on("/api/wifi/connect", HTTP_POST, protegido(hWifiConnect));
+  server.on("/api/wifi/test", HTTP_GET, protegido(hWifiTest));
+  server.on("/api/wifi/disconnect", HTTP_POST, protegido(hWifiDisconnect));
+  server.on("/api/settings", HTTP_GET, protegido(hSettingsGet));
+  server.on("/api/settings", HTTP_PUT, protegido(hSettingsPut));
+  server.on("/api/wit/test", HTTP_POST, protegido(hWitTest));
+  server.on("/api/assistant/listen", HTTP_POST, protegido(hListen));
+  server.on("/api/assistant/recalibrate", HTTP_POST, protegido(hRecal));
+  server.on("/api/assistant/command", HTTP_POST, protegido(hCommand));
+#if MODO_SERVICIO
+  server.on("/api/assistant/record", HTTP_POST, protegido(hRecord));
+  server.on("/audio.wav", HTTP_GET, protegido(hAudioWav));
+#endif
+  server.on("/api/ota", HTTP_GET, protegido(hOtaEstado));
+  server.on("/api/ota", HTTP_POST, hOtaFin, hOtaSubida);
+  server.on("/api/ota/url", HTTP_POST, protegido(hOtaUrl));
+  server.on("/api/diag", HTTP_GET, protegido(hDiag));
+  server.on("/api/system/restart", HTTP_POST, protegido(hRestart));
+  server.on("/api/system/factory-reset", HTTP_POST, protegido(hFactoryReset));
   server.onNotFound(hNotFound);
-  static const char *cab[] = { "Range" };
-  server.collectHeaders(cab, 1);
+  static const char *cab[] = { "Range", "Cookie", "Origin", "Host", "Content-Type" };
+  server.collectHeaders(cab, 5);
   server.begin();
   Serial.printf("[api] servidor web en puerto %d\n", HTTP_PORT);
 }
 
 void loop() { server.handleClient(); }
+
+const char *pin() { return control.pin(); }
+void cerrarSesiones() { control.cerrarTodas(); guardarSesiones(); }
+int sesiones() { return control.activas(); }
 
 } // namespace Api

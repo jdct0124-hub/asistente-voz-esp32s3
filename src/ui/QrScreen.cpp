@@ -3,8 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../../api.h"
 #include "../../config.h"
 #include "../../net.h"
+#include "../../settings.h"
 #include "../display/Theme.h"
 #include "Draw.h"
 #include "Screens.h"
@@ -17,7 +19,7 @@
  *   │ ┌───────────┐  Escanéalo con la      │
  *   │ │ ▓▓ ▓ ▓ ▓▓ │  cámara del móvil      │
  *   │ │ ▓ ▓▓ ▓ ▓▓ │  Debe estar conectado a│
- *   │ │ ▓▓ ▓▓  ▓▓ │  TORRES                │
+ *   │ │ ▓▓ ▓▓  ▓▓ │  MiCasa                │
  *   │ └───────────┘  http://192.168.0.104  │
  *   └──────────────────────────────────────┘
  *
@@ -130,8 +132,16 @@ void QrScreen::render(Frame& f, uint32_t) {
     } else {
         y = wrapped(f, tx, y, ssid_, theme::SECTION, cols, 3) + 6;
     }
+    if (Net::mode() == NET_PORTAL) {   /* v5: el portal tiene clave (A7) */
+        char clave[40];
+        snprintf(clave, sizeof clave, "Clave: %s", cfg.apPass.c_str());
+        y = wrapped(f, tx, y, clave, theme::VALUE, cols, 1) + 2;
+    }
     y = wrapped(f, tx, y + 4, "O escribe:", theme::META, cols, 1) + 1;
     y = wrapped(f, tx, y, url_ + 7, theme::VALUE, cols, 2);   /* sin "http://" */
+    char pin[24];   /* v5: la web pide este PIN la primera vez (C1) */
+    snprintf(pin, sizeof pin, "PIN: %s", Api::pin());
+    draw::text(f, tx, (int16_t)(H - 32), pin, theme::SECTION, 2);
     draw::text(f, tx, (int16_t)(H - 14), "Toca para volver", theme::META);
     dirty_ = false;
 }

@@ -141,4 +141,30 @@ void Layout::labelFor(int idx, char* out, size_t cap) const {
     }
 }
 
+bool apoyar(const Layout& k, int16_t x, int16_t y, uint32_t now, int& tecla, uint32_t& repetirEn) {
+    tecla = k.hit(x, y);
+    if (tecla < 0 || k.key(tecla).action != Action::BACKSPACE) return false;
+    repetirEn = now + kRepetirPrimeroMs;
+    return true;
+}
+
+bool deslizar(const Layout& k, int16_t x, int16_t y, int& tecla) {
+    if (tecla < 0 || k.key(tecla).action == Action::BACKSPACE) return false;
+    const int n = k.hit(x, y);
+    if (n < 0 || n == tecla || k.key(n).action == Action::BACKSPACE) return false;
+    tecla = n;
+    return true;
+}
+
+bool repetir(const Layout& k, uint32_t now, int tecla, uint32_t& repetirEn) {
+    if (tecla < 0 || k.key(tecla).action != Action::BACKSPACE || (int32_t)(now - repetirEn) < 0) return false;
+    repetirEn = now + kRepetirMs;
+    return true;
+}
+
+Action levantar(Layout& k, int tecla, char* out, size_t cap, uint32_t now) {
+    if (tecla < 0 || k.key(tecla).action == Action::BACKSPACE) return Action::NONE;
+    return k.press(tecla, out, cap, now);
+}
+
 }  // namespace kb

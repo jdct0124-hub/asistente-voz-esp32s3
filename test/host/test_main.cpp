@@ -20,6 +20,7 @@
 
 #include "../../src/chat/ChatLog.h"
 #include "../../src/chat/Utf8Text.h"
+#include "../../src/config/Perfil.h"
 #include "../../src/llm/Llama.h"
 #include "../../src/storage/PrefsData.h"
 #include "../../src/ui/KeyboardLayout.h"
@@ -153,6 +154,37 @@ static int findKey(const kb::Layout& l, const char* label, kb::Action a = kb::Ac
     return -1;
 }
 
+/* v5 (Q2): los toques sobre el teclado que comparten las cuatro pantallas */
+static void testKeyboardToques() {
+    std::printf("teclado: toques\n");
+    kb::Layout l(130);
+    const int q = findKey(l, "q"), w = findKey(l, "w"), bs = findKey(l, "", kb::Action::BACKSPACE);
+    const kb::Key &kq = l.key(q), &kw = l.key(w), &kbs = l.key(bs);
+    int tecla = -1;
+    uint32_t rep = 0;
+    CHECK(!kb::apoyar(l, kq.x + 3, kq.y + 3, 1000, tecla, rep));
+    CHECK_EQ(tecla, q);
+    CHECK(kb::deslizar(l, kw.x + 3, kw.y + 3, tecla));      /* corrige a la vecina */
+    CHECK_EQ(tecla, w);
+    CHECK(!kb::deslizar(l, kw.x + 4, kw.y + 4, tecla));     /* la misma: nada */
+    CHECK(!kb::deslizar(l, kbs.x + 3, kbs.y + 3, tecla));   /* a BORRAR no se desliza */
+    CHECK(!kb::repetir(l, 99999, tecla, rep));              /* solo BORRAR repite */
+    char out[8] = "";
+    CHECK(kb::levantar(l, tecla, out, sizeof out, 1000) == kb::Action::CHAR);
+    CHECK(!std::strcmp(out, "w") || !std::strcmp(out, "W"));
+    CHECK(kb::levantar(l, -1, out, sizeof out, 1000) == kb::Action::NONE);
+
+    CHECK(kb::apoyar(l, kbs.x + 3, kbs.y + 3, 1000, tecla, rep));   /* BORRAR: borra ya */
+    CHECK_EQ(rep, 1000 + kb::kRepetirPrimeroMs);
+    CHECK(!kb::repetir(l, 1000 + kb::kRepetirPrimeroMs - 1, tecla, rep));
+    CHECK(kb::repetir(l, 1000 + kb::kRepetirPrimeroMs, tecla, rep));
+    CHECK_EQ(rep, 1000 + kb::kRepetirPrimeroMs + kb::kRepetirMs);
+    CHECK(!kb::deslizar(l, kq.x + 3, kq.y + 3, tecla));     /* desde BORRAR tampoco */
+    CHECK(kb::levantar(l, tecla, out, sizeof out, 1000) == kb::Action::NONE);   /* ya borro al apoyar */
+    CHECK(!kb::apoyar(l, 5, 20, 1000, tecla, rep));         /* fuera del teclado */
+    CHECK_EQ(tecla, -1);
+}
+
 static void testKeyboard() {
     std::printf("teclado\n");
     kb::Layout l(130);
@@ -210,6 +242,7 @@ static void testKeyboard() {
 #include "test_tema.h"
 #include "test_rutinas.h"
 #include "test_equipos.h"
+#include "test_seguridad.h"
 
 /* ── Ajustes ────────────────────────────────────────────────────────── */
 
@@ -242,8 +275,62 @@ static void testSettings() {
     z.tzHoras = -30;
     CHECK(sanitize(z));
     CHECK_EQ(z.tzHoras, limits::kTzMin);
+    CHECK_EQ(stepTz(-5, 1), -4);
+    CHECK_EQ(stepTz(limits::kTzMax, 1), limits::kTzMax);
+    CHECK_EQ(stepTz(limits::kTzMin, -1), limits::kTzMin);
 }
 
+/* v5: los bloques que guardaban la v3 y la v4 se leen y se convierten */
+static void testPrefsMigrate() {
+    std::printf("ajustes: migracion\n");
+    PrefsData out;
+    PrefsData cur;
+    cur.tzHoras = 3;
+    cur.useLlm = false;
+    CHECK(migrate(&cur, sizeof cur, out));
+    CHECK_EQ(out.tzHoras, 3);
+    CHECK(!out.useLlm);
+    CHECK(iguales(out, cur));
+
+    /* v3 "P3": magic, version, showMs, serialEcho, autoCap, tzHoras */
+    const uint8_t v3[8] = {0x33, 0x50, 1, 1, 0, 1, (uint8_t)(int8_t)-6, 0};
+    CHECK(migrate(v3, sizeof v3, out));
+    CHECK(out.showStats && !out.serialEcho && out.autoCap);
+    CHECK_EQ(out.tzHoras, -6);
+    CHECK_EQ(out.magic, PREFS_MAGIC);
+    CHECK_EQ(out.version, PREFS_VERSION);
+
+    /* v4 "JV": la misma forma que PrefsData, con su propio magic */
+    PrefsData v4;
+    v4.magic = 0x4A56;
+    v4.version = 1;
+    v4.temperature = 1.2f;
+    v4.maxTokens = 128;
+    v4.tzHoras = 9;
+    CHECK(migrate(&v4, sizeof v4, out));
+    CHECK(std::fabs(out.temperature - 1.2f) < 1e-5f);
+    CHECK_EQ(out.maxTokens, 128);
+    CHECK_EQ(out.tzHoras, 9);
+    CHECK_EQ(out.magic, PREFS_MAGIC);
+
+    /* lo que no es ninguno, o de otro tamano, no se acepta */
+    CHECK(!migrate(v3, 7, out));
+    CHECK(!migrate(&cur, sizeof cur - 1, out));
+    PrefsData raro = cur;
+    raro.magic = 0x1234;
+    CHECK(!migrate(&raro, sizeof raro, out));
+    PrefsData futuro = cur;
+    futuro.version = 9;
+    CHECK(!migrate(&futuro, sizeof futuro, out));
+    CHECK(!migrate(nullptr, 0, out));
+
+    /* saneado al migrar: una zona fuera de rango de la v3 */
+    const uint8_t v3mala[8] = {0x33, 0x50, 1, 0, 1, 1, 99, 0};
+    CHECK(migrate(v3mala, sizeof v3mala, out));
+    CHECK_EQ(out.tzHoras, limits::kTzMax);
+}
+
+#if CON_LLM
 /* ── LLM contra llama2.c ────────────────────────────────────────────── */
 
 static std::vector<uint8_t> readFile(const char* path) {
@@ -380,22 +467,37 @@ static void testHeaderValidation() {
     CHECK(!llm::parseHeader(nullptr, 100, cfg, shared));
 }
 
+#endif  // CON_LLM
+
+void testComandos();
+
 int main(int argc, char** argv) {
     const std::string modelDir = argc > 1 ? argv[1] : "models";
     testUtf8();
     testWrap();
     testChatLog();
     testKeyboard();
+    testKeyboardToques();
     testWrapPx();
     testKeyboardExtra();
     testTema();
     testRutinas();
     testEquipos();
     testSettings();
+    testPrefsMigrate();
+    testComandos();
+    testSesiones();
+    testHistorial();
+    testPaqueteOta();
+#if CON_LLM
     testHeaderValidation();
     testLlm(modelDir);
     testQ8(modelDir);
     testChatSession(modelDir);
+#else
+    (void)modelDir;
+    std::printf("(perfil sin LLM: no se prueban los modelos)\n");
+#endif
     std::printf("\n%d OK / %d fallos\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

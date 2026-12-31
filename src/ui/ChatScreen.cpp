@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "../../voice.h"
+#include "../config/Perfil.h"
 #include "../app/Clock.h"
 #include "../app/Tiempo.h"
 #include "../chat/Conversation.h"
@@ -47,7 +48,7 @@ constexpr int16_t kPillX = 5, kPillW = 268;
 constexpr int16_t kSendCx = 297;
 constexpr int16_t kMicCx = 298;
 constexpr uint32_t kBlinkMs = 500, kDotsMs = 350;
-constexpr uint32_t kRepeatDelayMs = 450, kRepeatMs = 70;
+
 
 struct Bubble {
     char       glyph[chat::kMaxText];
@@ -112,7 +113,7 @@ void layoutBubble(const chat::Message& m, Bubble& b) {
     if (stats && m.via == chat::Via::LLM)
         snprintf(b.meta, sizeof b.meta, "LLM %d%% %.1fs  %s", (int)(m.confidence * 100 + 0.5f), m.ms / 1000.0f, hhmm);
     else if (stats && m.via == chat::Via::RULES)
-        snprintf(b.meta, sizeof b.meta, "reglas  %s", hhmm);
+        snprintf(b.meta, sizeof b.meta, CON_LLM ? "reglas %u ms  %s" : "%u ms  %s", (unsigned)m.ms, hhmm);
     else if (stats && m.tokens > 0)
         snprintf(b.meta, sizeof b.meta, "%.1fs  %s", m.ms / 1000.0f, hhmm);
     else
@@ -280,11 +281,7 @@ bool ChatScreen::needsRender(uint32_t now) {
 
 void ChatScreen::onDown(int16_t x, int16_t y, uint32_t now) {
     if (kbOpen_ && y >= kb_.origin()) {
-        pressed_ = kb_.hit(x, y);
-        if (pressed_ >= 0 && kb_.key(pressed_).action == kb::Action::BACKSPACE) {
-            backspace();
-            repeatAt_ = now + kRepeatDelayMs;
-        }
+        if (kb::apoyar(kb_, x, y, now, pressed_, repeatAt_)) backspace();
         dirty_ = true;
         return;
     }
@@ -297,26 +294,18 @@ void ChatScreen::onDown(int16_t x, int16_t y, uint32_t now) {
 
 void ChatScreen::onMove(int16_t x, int16_t y, uint32_t) {
     /* deslizar el dedo corrige la tecla antes de soltar (menos con el borrado) */
-    if (!kbOpen_ || pressed_ < 0 || kb_.key(pressed_).action == kb::Action::BACKSPACE) return;
-    const int k = kb_.hit(x, y);
-    if (k >= 0 && k != pressed_ && kb_.key(k).action != kb::Action::BACKSPACE) {
-        pressed_ = k;
-        dirty_ = true;
-    }
+    if (kbOpen_ && kb::deslizar(kb_, x, y, pressed_)) dirty_ = true;
 }
 
 void ChatScreen::onHold(uint32_t now) {
-    if (pressed_ < 0 || kb_.key(pressed_).action != kb::Action::BACKSPACE || !vencido(now, repeatAt_)) return;
-    backspace();
-    repeatAt_ = now + kRepeatMs;
+    if (kbOpen_ && kb::repetir(kb_, now, pressed_, repeatAt_)) backspace();
 }
 
 void ChatScreen::onTap(int16_t x, int16_t y, uint32_t now) {
     dirty_ = true;
     if (kbOpen_ && y >= kb_.origin()) {
-        if (pressed_ < 0 || kb_.key(pressed_).action == kb::Action::BACKSPACE) return;
         char out[8];
-        switch (kb_.press(pressed_, out, sizeof out, now)) {
+        switch (kb::levantar(kb_, pressed_, out, sizeof out, now)) {
             case kb::Action::CHAR:
             case kb::Action::SPACE: insert(out); break;
             case kb::Action::SEND: send(); break;
@@ -444,7 +433,7 @@ void ChatScreen::renderHeader(Frame& f, uint32_t now) {
         pui::linea(L, 15, 20, 22, 20, theme::AVATAR, 1.4f);
     }
 
-    draw::text(f, 38, 2, "Jarvis", theme::HEADER_TEXT, pui::Estilo::TITULO);
+    draw::text(f, 38, 2, PERFIL_NOMBRE, theme::HEADER_TEXT, pui::Estilo::TITULO);
     bool vivo;
     draw::text(f, 38, 22, estadoVoz(vivo), theme::HEADER_SUB, 1, 205);   /* sin pisar el icono QR */
     /* microfono: lo mismo que "Hablar ahora" de la web */

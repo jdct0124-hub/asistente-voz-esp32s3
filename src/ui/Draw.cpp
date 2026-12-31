@@ -2,7 +2,9 @@
 
 #include <string.h>
 
+#include "../../devices.h"
 #include "../chat/Utf8Text.h"
+#include "../config/PantallaConfig.h"
 #include "../display/Theme.h"
 
 namespace draw {
@@ -131,14 +133,59 @@ void tabIcon(Frame& f, int i, int16_t cx, int16_t cy, uint16_t color, uint16_t) 
     icon(f, kTab[i >= 0 && i < 4 ? i : 3], cx, cy, color, 16);
 }
 
+void header(Frame& f, const Cabecera& c) {
+    constexpr int16_t W = SCREEN_W;
+    f.fillRect(0, 0, W, HEADER_H, theme::HEADER);
+    const int16_t x = c.atras ? 32 : 12;
+    if (c.atras) backArrow(f, 16, 17, theme::HEADER_TEXT);
+    int16_t reserva = 44;
+    if (c.derecha) {
+        pui::Lienzo L = lienzo(f);
+        reserva = (int16_t)(pui::ancho(c.derecha, pui::Estilo::PEQ) + 22);
+        pui::textoDerecha(L, W - 12, 12, c.derecha, theme::HEADER_SUB, pui::Estilo::PEQ);
+    }
+    if (c.conIcono) {
+        reserva = 52;
+        icon(f, c.icono, W - 22, 17, theme::HEADER_TEXT, c.ladoIcono);
+    }
+    const int16_t maxW = (int16_t)(W - x - reserva);
+    if (c.sub) {
+        text(f, x, 2, c.titulo, theme::HEADER_TEXT, pui::Estilo::MEDIO_N, maxW);
+        text(f, x, 20, c.sub, theme::HEADER_SUB, pui::Estilo::PEQ, maxW);
+    } else {
+        text(f, x, 8, c.titulo, theme::HEADER_TEXT, pui::Estilo::TITULO, maxW);
+    }
+}
+
+void Toast::mostrar(const char* msg, uint32_t now, uint32_t ms) {
+    strlcpy(msg_, msg, sizeof msg_);
+    hasta_ = (now + ms) | 1;   /* nunca 0: 0 es "sin aviso" */
+}
+
+bool Toast::vencio(uint32_t now) {
+    if (!hasta_ || (int32_t)(now - hasta_) < 0) return false;
+    hasta_ = 0;
+    return true;
+}
+
+void Toast::render(Frame& f, int16_t yAbajo) const {
+    if (!hasta_) return;
+    constexpr int16_t W = SCREEN_W;
+    pui::Lienzo L = lienzo(f);
+    const int w = pui::ancho(msg_, pui::Estilo::PEQ_N) + 28;
+    const int tw = w > W - 16 ? W - 16 : w;
+    pui::rectRedondeado(L, (W - tw) / 2, yAbajo - 40, tw, 30, 15, theme::TEXT, 235);
+    pui::textoCentrado(L, W / 2, yAbajo - 30, msg_, theme::PAGE, pui::Estilo::PEQ_N, tw - 20);
+}
+
 Icono deviceIconId(uint8_t type) {
-    switch (type) {
-        case 0: return Icono::LED;
-        case 1: return Icono::BOMBILLA;
-        case 2: return Icono::RGB;
-        case 3: return Icono::TIRA;
-        case 4: return Icono::VENTILADOR;
-        case 5: return Icono::PERSIANA;
+    switch ((DevType)type) {
+        case DT_LED: return Icono::LED;
+        case DT_BULB: return Icono::BOMBILLA;
+        case DT_RGB: return Icono::RGB;
+        case DT_STRIP: return Icono::TIRA;
+        case DT_MOTOR: return Icono::VENTILADOR;
+        case DT_CURTAIN: return Icono::PERSIANA;
         default: return Icono::ENCHUFE;
     }
 }

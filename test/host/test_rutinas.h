@@ -21,7 +21,7 @@ static void testRutinas() {
     CHECK_EQ(bitDia(6), 0x20);
 
     Rutina r;
-    strcpy(r.nombre, "Buenas noches");
+    snprintf(r.nombre, sizeof r.nombre, "%s", "Buenas noches");
     r.conHora = true;
     r.hora = 22;
     r.minuto = 30;
@@ -57,7 +57,7 @@ static void testRutinas() {
     CHECK(!coincide(r, "buenas"));
     CHECK(!coincide(r, ""));
     Rutina corta;
-    strcpy(corta.nombre, "ok");
+    snprintf(corta.nombre, sizeof corta.nombre, "%s", "ok");
     CHECK(!coincide(corta, "ok"));                     /* nombre demasiado corto */
 
     /* horario en texto */

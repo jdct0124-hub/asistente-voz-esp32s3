@@ -13,31 +13,44 @@ PrefsData s_data;
 bool         s_dirty = false;
 theme::Apariencia s_ap;
 bool         s_dirtyAp = false;
+
+/* Lee un espacio NVS. false si no tiene el bloque "cfg". */
+bool leer(const char* ns, PrefsData& d, theme::Apariencia& ap, bool& valido) {
+    Preferences p;
+    if (!p.begin(ns, true)) return false;
+    const bool hay = p.isKey(kKey);
+    if (hay) {
+        uint8_t blob[64];
+        const size_t n = p.getBytesLength(kKey);
+        valido = n <= sizeof blob && p.getBytes(kKey, blob, n) == n && migrate(blob, n, d);
+        ap.modo = (theme::Modo)p.getUChar(kModo, 0);
+        ap.acento = p.getUChar(kAcento, 0);
+        ap.reposo = p.getUChar(kReposo, theme::Apariencia{}.reposo);
+        theme::sanitize(ap);
+    }
+    p.end();
+    return hay;
+}
+
 }  // namespace
 
 LoadResult begin() {
-    Preferences p;
     s_data = PrefsData{};
     s_ap = theme::Apariencia{};
-    if (!p.begin(NVS_NAMESPACE, true)) return LoadResult::FIRST_BOOT;
-    s_ap.modo = (theme::Modo)p.getUChar(kModo, 0);
-    s_ap.acento = p.getUChar(kAcento, 0);
-    s_ap.reposo = p.getUChar(kReposo, theme::Apariencia{}.reposo);
-    theme::sanitize(s_ap);
-    LoadResult r = LoadResult::FIRST_BOOT;
-    if (p.isKey(kKey)) {
-        PrefsData d;
-        const bool sized = p.getBytes(kKey, &d, sizeof d) == sizeof d;
-        if (sized && d.magic == PREFS_MAGIC && d.version == PREFS_VERSION) {
-            sanitize(d);
-            s_data = d;
-            r = LoadResult::OK;
-        } else {
-            r = LoadResult::RESET_BAD_DATA;
-        }
+    PrefsData d;
+    theme::Apariencia ap;
+    bool valido = false;
+    bool legado = false;
+    if (!leer(NVS_NAMESPACE, d, ap, valido)) {
+        /* v5: la v4 guardaba en otro espacio; se copia al nuevo en el primer save() */
+        if (!leer(NVS_LEGACY_NS_V4, d, ap, valido)) return LoadResult::FIRST_BOOT;
+        legado = true;
     }
-    p.end();
-    return r;
+    s_ap = ap;
+    if (!valido) return LoadResult::RESET_BAD_DATA;
+    s_data = d;
+    s_dirty = s_dirtyAp = legado;
+    return LoadResult::OK;
 }
 
 const PrefsData& get() { return s_data; }
@@ -47,12 +60,7 @@ void set(const PrefsData& s) {
     sanitize(d);
     d.magic = PREFS_MAGIC;
     d.version = PREFS_VERSION;
-    const bool same = d.temperature == s_data.temperature && d.topp == s_data.topp &&
-                      d.maxTokens == s_data.maxTokens && d.confMin == s_data.confMin &&
-                      d.useLlm == s_data.useLlm && d.showStats == s_data.showStats &&
-                      d.serialEcho == s_data.serialEcho && d.autoCap == s_data.autoCap &&
-                      d.tzHoras == s_data.tzHoras;
-    if (!same) {
+    if (!iguales(d, s_data)) {
         s_data = d;
         s_dirty = true;
     }

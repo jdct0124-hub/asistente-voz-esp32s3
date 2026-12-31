@@ -6,6 +6,8 @@
 #include "settings.h"
 #include "text_utils.h"
 #include "wake.h"
+#include "src/net/Tls.h"
+#include <esp_task_wdt.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -44,7 +46,10 @@ inline int      bloquesActivos() { return ventanaPermisiva ? 2 : VAD_BLOQUES_VOZ
 uint32_t energiaDisparo = 0;
 size_t   muestrasVoz = 0;
 int32_t  picoGrabacion = 0, picoCrudo = 0;
-String   ultimoOido;
+// Lo ultimo oido lo escribe la tarea de voz y lo lee la web (loopTask): copia
+// fija bajo un cerrojo corto, no un String compartido (A8).
+char        ultimoOido[160] = "";
+portMUX_TYPE muxOido = portMUX_INITIALIZER_UNLOCKED;
 uint32_t ultimoCiclo = 0;
 
 // --- pre-buffer ---
@@ -152,9 +157,10 @@ int waitForVoice(uint32_t timeoutMs, bool usarVad) {
   int16_t chunk[256];
   static int16_t bloqueWake[1024]; static int llenoWake = 0;   // acumula hasta chunkSamples()
   uint32_t t0 = millis(); int seguidos = 0;
-  bool offline = (cfg.wakeMode == "offline") && Wake::ready();
+  bool offline = Settings::modoVoz() == ModoVoz::OFFLINE && Wake::ready();
   maxNivelVentana = 0; bloquesVentana = 0;
   while (timeoutMs == 0 || millis() - t0 < timeoutMs) {
+    esp_task_wdt_reset();
     if (!enabled) { vTaskDelay(pdMS_TO_TICKS(200)); continue; }
     if (flagListen || flagRecord) return 2;
     if (flagMicTest || flagRecal) return 0;
@@ -201,6 +207,7 @@ size_t recordUtterance(bool manual) {
   const size_t corte = (size_t)SAMPLE_RATE * SILENCE_STOP_MS / 1000;
   size_t silencio = 0; muestrasVoz = 0; picoGrabacion = 0;
   while (done < maxS) {
+    esp_task_wdt_reset();
     int want = min((int)(maxS - done), 256);
     int n = readSamples16(out + done, want);
     if (n <= 0) break;
@@ -225,8 +232,10 @@ String extractLastText(const String &r) {
 }
 
 String transcribe(const uint8_t *pcm, size_t bytes) {
-  if (cfg.witToken.length() == 0) { Serial.println("[voz] falta token wit.ai"); return ""; }
+  char token[96];
+  if (Settings::copiarToken(token, sizeof token) == 0) { Serial.println("[voz] falta token wit.ai"); return ""; }
   if (WiFi.status() != WL_CONNECTED) { Serial.println("[voz] sin conexion WiFi"); return ""; }
+  if (!tls::horaValida()) { Serial.println("[voz] aun sin hora (NTP): no se puede validar el certificado"); return ""; }
 
   // Diagnostico: mbedTLS necesita ~50 KB de RAM INTERNA contigua para el
   // handshake; si no la hay, connect() falla con HTTP -1 sin mas explicacion.
@@ -235,18 +244,22 @@ String transcribe(const uint8_t *pcm, size_t bytes) {
                 heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                 uxTaskGetStackHighWaterMark(NULL));
   WiFiClientSecure witClient;
-  witClient.setInsecure();
-  witClient.setTimeout(15);
+  tls::configurar(witClient);   // v5: certificado de api.wit.ai comprobado (antes setInsecure)
 
   HTTPClient witHttp;
   witHttp.setTimeout(15000);
+  // La subida tiene sus propios tiempos de espera (15 s + 15 s): mientras
+  // dura, esta tarea sale del watchdog y vuelve a entrar al terminar.
+  esp_task_wdt_delete(NULL);
+  struct VuelveAlWdt { ~VuelveAlWdt() { esp_task_wdt_add(NULL); } } vuelve;
 
   if (!witHttp.begin(witClient, "api.wit.ai", 443, "/speech?v=20240401", true)) {
     Serial.println("[voz] no se pudo iniciar HTTPS con api.wit.ai");
     return "";
   }
 
-  witHttp.addHeader("Authorization", "Bearer " + cfg.witToken);
+  witHttp.addHeader("Authorization", String("Bearer ") + token);
+  memset(token, 0, sizeof token);
   witHttp.addHeader("Content-Type", "audio/raw;encoding=signed-integer;bits=16;rate=16000;endian=little");
 
   uint32_t t0 = millis();
@@ -265,7 +278,12 @@ String transcribe(const uint8_t *pcm, size_t bytes) {
   witHttp.end();
   witClient.stop();
 
+#if LOG_TEXTO_USUARIO
   Serial.printf("[voz] %.1f s de audio -> wit.ai en %lu ms: \"%s\"\n", bytes / 2.0f / SAMPLE_RATE, millis() - t0, text.c_str());
+#else   // M3: en produccion no se escribe lo que dice el usuario
+  Serial.printf("[voz] %.1f s de audio -> wit.ai en %lu ms: %u caracteres\n", bytes / 2.0f / SAMPLE_RATE, millis() - t0,
+                text.length());
+#endif
   return text;
 }
 
@@ -280,7 +298,9 @@ String capturar(bool manual) {
   }
   setEstado(VS_THINKING);
   String t = transcribe(audioBuf, bytes);
-  ultimoOido = t;
+  portENTER_CRITICAL(&muxOido);
+  strlcpy(ultimoOido, t.c_str(), sizeof ultimoOido);
+  portEXIT_CRITICAL(&muxOido);
   return t;
 }
 
@@ -290,8 +310,8 @@ void entregar(const String &texto, bool manual) {
   xQueueReset(colaResultado);   // v4: descarta un resultado que llego tarde (de una orden anterior)
   xQueueSend(colaTexto, &m, 0);
   bool ok = false;
-  // v4: Jarvis (LLM) interpreta antes de ejecutar: puede tardar unos segundos.
-  if (xQueueReceive(colaResultado, &ok, pdMS_TO_TICKS(15000)) == pdTRUE) setEstado(ok ? VS_OK : VS_ERROR);
+  // Con LLM, Jarvis interpreta antes de ejecutar: puede tardar unos segundos.
+  if (xQueueReceive(colaResultado, &ok, pdMS_TO_TICKS(VOICE_RESULT_TIMEOUT_MS)) == pdTRUE) setEstado(ok ? VS_OK : VS_ERROR);
   vTaskDelay(pdMS_TO_TICKS(700));
 }
 
@@ -299,6 +319,7 @@ void micTest(uint32_t ms) {
   Serial.println("\n=== TEST DE MICROFONO === (habla, aplaude o sopla)");
   int16_t chunk[256]; uint32_t t0 = millis(), tp = 0, ventana = 0, pico = 0; int32_t crudo = 0;
   while (millis() - t0 < ms) {
+    esp_task_wdt_reset();
     int n = readSamples16(chunk, 256); if (n <= 0) continue;
     uint32_t e = energia(chunk, n); ventana = max(ventana, e); pico = max(pico, e); crudo = max(crudo, picoCrudo);
     nivelActual = e;
@@ -316,16 +337,19 @@ void micTest(uint32_t ms) {
 
 void voiceTask(void *) {
   calibrarRuido(800);
+  esp_task_wdt_add(NULL);          // v5 (A2): si esta tarea se cuelga, la placa se reinicia
   for (;;) {
+    esp_task_wdt_reset();
     if (!enabled) { setEstado(VS_OFF); vTaskDelay(pdMS_TO_TICKS(300)); continue; }
     setEstado(VS_IDLE);
     if (flagMicTest) { flagMicTest = false; micTest(15000); continue; }
     if (flagRecal)   { flagRecal = false; calibrarRuido(800); continue; }
 
-    bool modoOffline = (cfg.wakeMode == "offline") && Wake::ready();
-    // v4: modo offline SIN modelo WakeNet (particion "model" vacia): antes se
+    const ModoVoz modo = Settings::modoVoz();
+    bool modoOffline = modo == ModoVoz::OFFLINE && Wake::ready();
+    // Modo offline SIN modelo WakeNet (particion "model" vacia): antes se
     // trataba cualquier frase como orden. Ahora solo se escucha con el boton.
-    if (cfg.wakeMode == "offline" && !Wake::ready() && !flagListen && !flagRecord) {
+    if (modo == ModoVoz::OFFLINE && !Wake::ready() && !flagListen && !flagRecord) {
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
@@ -358,8 +382,10 @@ void voiceTask(void *) {
     }
 
     String orden = texto;
-    if (cfg.wakeMode == "online" && !sinWake) {
-      String norm = normalizar(texto), wake = normalizar(cfg.wakeWord);
+    if (modo == ModoVoz::ONLINE && !sinWake) {
+      String palabra;
+      { Settings::Bloqueo b; palabra = cfg.wakeWord; }
+      String norm = normalizar(texto), wake = normalizar(palabra);
       // busca la wake word (tolerando 1 letra) y se queda con lo que sigue
       int fin = -1, ini = 0;
       int tol = wake.length() <= 6 ? 1 : 2;
@@ -438,7 +464,13 @@ uint32_t nivel() { return nivelActual; }
 uint32_t umbral() { return umbralVoz; }
 uint32_t ruido() { return nivelRuido; }
 int32_t  pico() { return picoGrabacion; }
-String   lastHeard() { return ultimoOido; }
+String   lastHeard() {
+  char copia[sizeof ultimoOido];
+  portENTER_CRITICAL(&muxOido);
+  memcpy(copia, ultimoOido, sizeof copia);
+  portEXIT_CRITICAL(&muxOido);
+  return String(copia);
+}
 uint32_t lastCycleMs() { return ultimoCiclo; }
 const uint8_t *audio(size_t &bytes) { bytes = ultimoAudioBytes; return audioBuf; }
 

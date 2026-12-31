@@ -245,9 +245,11 @@ CmdResult clausula(const String &t, Ctx &ctx) {
   if (Devices::count() == 0) { r.mensaje = "No hay dispositivos configurados"; return r; }
 
   // --- grupo: "todo", "todas las luces", "los motores" ---
+  // v5: con un plural ("todas las luces") el grupo es ese tipo; "todo" solo, todos.
+  // Antes "todas las luces" encendia tambien el ventilador y abria la cortina.
   uint8_t grupoMask = 0;
-  if (todos) grupoMask = 0xFF;
   for (auto &a : ALIAS) if (a.plural) for (int k = 0; k < nw; k++) if (w[k] == a.w) grupoMask |= a.tiposMask;
+  if (todos && grupoMask == 0) grupoMask = 0xFF;
   if (grupoMask) {
     int n = 0; String nombres;
     for (uint8_t i = 0; i < Devices::count(); i++) {
@@ -265,14 +267,24 @@ CmdResult clausula(const String &t, Ctx &ctx) {
   }
 
   // --- dispositivo concreto ---
+  // v5: tambien se puntuan los que NO pueden hacerlo. Si el que mejor encaja
+  // por nombre no puede, se dice; antes se elegia otro que si podia ("pon el
+  // bombillo del cuarto al 50" cambiaba la luz de la sala).
   int mejor = -1, mejorScore = 0, empate = 0, candidatosCap = 0, ultimoCap = -1;
+  int noPuede = -1, noPuedeScore = 0;
   for (uint8_t i = 0; i < Devices::count(); i++) {
     Device &d = *Devices::get(i);
     bool cumple = (capReq == 0) || (d.caps & capReq);
     if (cumple) { candidatosCap++; ultimoCap = i; }
-    int s = cumple ? puntuar(d, w, nw) : 0;
+    int s = puntuar(d, w, nw);
+    if (!cumple) { if (s > noPuedeScore) { noPuedeScore = s; noPuede = i; } continue; }
     if (s > mejorScore) { mejorScore = s; mejor = i; empate = 0; }
     else if (s == mejorScore && s > 0) empate++;
+  }
+  if (noPuede >= 0 && noPuedeScore > mejorScore) {
+    r.dispositivo = Devices::get(noPuede)->name;
+    r.mensaje = String("\"") + Devices::get(noPuede)->name + "\" no puede hacer eso";
+    return r;
   }
   if (mejor < 0) {
     if (ctx.ultimoDev >= 0) mejor = ctx.ultimoDev;             // "enciende la luz y ponla al 50"
@@ -344,6 +356,7 @@ CmdResult run(const String &texto, const char *origen) {
   return r;
 }
 
+#ifndef HOST_TEST   /* en el PC no hay ArduinoJson de verdad (test/host/shim) */
 void historyToJson(JsonArray a) {
   for (int i = 0; i < histN; i++) {
     const CmdResult &r = historial[(histHead - 1 - i + STATUS_HISTORY) % STATUS_HISTORY];
@@ -353,6 +366,7 @@ void historyToJson(JsonArray a) {
     o["hace"] = (millis() - r.ms) / 1000; o["origen"] = r.origen;
   }
 }
+#endif
 
 const CmdResult *last() {
   if (!histN) return nullptr;

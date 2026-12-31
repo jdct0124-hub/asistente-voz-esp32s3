@@ -35,6 +35,7 @@ struct Device {
   uint8_t  caps;
   int8_t   pins[MAX_PINS_PER_DEV];      // -1 = sin usar
   bool     invert;                      // salida activa en bajo (relés)
+  bool     restore;                     // v5: al volver la luz, el ultimo estado (si no, apagado)
   // --- estado ---
   bool     on;
   uint8_t  brightness;                  // 0-100
@@ -62,7 +63,8 @@ extern const DevTypeInfo DEV_TYPES[DT__N];
 
 // ---- Registro -----------------------------------------------------------------
 namespace Devices {
-  void   begin();                                   // LittleFS + carga + aplica estados
+  // seguro = modo seguro (A3): todo arranca apagado aunque tenga "restore".
+  void   begin(bool seguro = false);                // LittleFS + carga + aplica estados
   void   loop();                                    // guardado diferido, cortinas
   uint8_t count();
   Device *get(uint8_t idx);                         // por indice 0..count-1
@@ -82,10 +84,18 @@ namespace Devices {
   bool setDirection(Device &d, bool dir);
   bool stop(Device &d);                             // cortina / motor
 
+  // v5: un solo aviso de "cambio el estado" (lo usa Net para MQTT). Antes
+  // cuatro sitios publicaban a mano, y las rutinas siempre con nivel 100.
+  using Observador = void (*)(const Device &d);
+  void onChange(Observador o);
+  int  level(const Device &d);                     // brillo, posicion o velocidad; -1 si no tiene
+
   // Serializacion para la API.
   void toJson(const Device &d, JsonObject o);
   void gpioToJson(JsonArray a);                     // tabla de pines con ocupacion
   int  pwmChannelsUsed();
+  int  pwmNeeded(DevType t, uint8_t caps);          // canales que pediria un equipo asi
+  int  names(const char **out, int max);            // nombres de todos, para validar uno nuevo
 
   // Utilidades usadas por el motor de comandos.
   const char *typeKey(DevType t);

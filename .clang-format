@@ -1,0 +1,12 @@
+# Estilo comun (Q7): el de src/. Los modulos de la raiz (net, api, voice...)
+# aun usan 2 espacios; se pasaran a este formato cuando se muevan a src/.
+BasedOnStyle: Google
+IndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -4
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortCaseLabelsOnASingleLine: true
+AlignConsecutiveDeclarations: Consecutive
+SpacesBeforeTrailingComments: 3
+SortIncludes: false

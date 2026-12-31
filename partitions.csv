@@ -1,10 +1,13 @@
 # Name,   Type, SubType, Offset,  Size, Flags
-# v4: app1 (sin uso: no hay OTA) pasa a ser "llm", los pesos int8 de Jarvis.
-# spiffs (devices.json) y model (WakeNet) NO se mueven: se conservan al grabar.
+# v5: una sola tabla para los dos perfiles (con y sin LLM), con OTA (app0/app1).
+# spiffs (devices.json, rutinas.json) NO se mueve: se conserva al grabar.
+# model (WakeNet, ~0,6 MB) empieza donde siempre, pero ocupa 1 MB; el resto
+# es "llm" (los pesos de Jarvis, ~2,1 MB). Con CON_LLM=0 "llm" queda sin uso.
 nvs,      data, nvs,       0x9000,   0x5000,
 otadata,  data, ota,       0xe000,   0x2000,
 app0,     app,  ota_0,    0x10000, 0x300000,
-llm,      data, 0x40,    0x310000, 0x300000,
+app1,     app,  ota_1,   0x310000, 0x300000,
 spiffs,   data, spiffs,  0x610000, 0x600000,
-model,    data, spiffs,  0xC10000, 0x3E0000,
+model,    data, spiffs,  0xC10000, 0x100000,
+llm,      data, 0x40,    0xD10000, 0x2E0000,
 coredump, data, coredump,0xFF0000,  0x10000,

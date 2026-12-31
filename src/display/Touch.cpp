@@ -70,7 +70,8 @@ bool loadCalFrom(const char* ns) {
  * calibrado, reutiliza la calibracion que dejo el firmware del radar. */
 void loadCal() {
     s_cal = kDefault;
-    if (!loadCalFrom(NVS_NAMESPACE) && !loadCalFrom(NVS_LEGACY_TOUCH_NS2)) loadCalFrom(NVS_LEGACY_TOUCH_NS);
+    if (!loadCalFrom(NVS_NAMESPACE) && !loadCalFrom(NVS_LEGACY_NS_V4) && !loadCalFrom(NVS_LEGACY_TOUCH_NS2))
+        loadCalFrom(NVS_LEGACY_TOUCH_NS);
 }
 
 int16_t clampPx(float v, int16_t size) {

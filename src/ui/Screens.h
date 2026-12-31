@@ -8,11 +8,10 @@
 #include "../equipos/Borrador.h"
 #include "../rutinas/Rutina.h"
 #include "../display/TouchCalib.h"
+#include "Draw.h"
 #include "KeyboardLayout.h"
 #include "QrCode.h"
 #include "Ui.h"
-
-constexpr int16_t HEADER_H = 34;
 
 /* ── CHAT: cabecera, burbujas, barra de escribir y teclado ── */
 class ChatScreen : public Screen {
@@ -72,7 +71,6 @@ public:
     bool needsRender(uint32_t now) override;
     void render(Frame& f, uint32_t now) override;
     void onDown(int16_t x, int16_t y, uint32_t now) override;
-    void onMove(int16_t x, int16_t y, uint32_t now) override;
     void onHold(uint32_t now) override;
     void onTap(int16_t x, int16_t y, uint32_t now) override;
     void onRelease() override;
@@ -84,21 +82,15 @@ public:
     static void anunciar(const char* msg);
 
 private:
-    Device* detailDevice() const;
     int     rowAt(int16_t x, int16_t y) const;
     void    renderHeader(Frame& f, const char* title, const char* sub, bool back);
     void    renderTile(Frame& f, const Device& d, int16_t x, int16_t y, bool pressed);
     void    renderList(Frame& f);
-    void    renderDetail(Frame& f, Device& d);
 
-    int      detail_ = -1;           /* id del dispositivo abierto, -1 = lista */
     int      pressed_ = -1;          /* tarjeta bajo el dedo */
-    bool     sliding_ = false;
-    int      slideValue_ = -1;
     int32_t  scroll_ = 0;
     uint32_t hash_ = 0, lastPoll_ = 0;
-    uint32_t downAt_ = 0, lastLive_ = 0;
-    int16_t  downX_ = 0, downY_ = 0;
+    uint32_t downAt_ = 0;
     bool     longFired_ = false;     /* el mantener ya abrio el detalle */
     static constexpr int kMaxPills = 6;   /* rutinas encima de las tarjetas (v3.4) */
     int16_t  pillX_[kMaxPills] = {}, pillW_[kMaxPills] = {};
@@ -106,7 +98,31 @@ private:
     int      nPills_ = 0;
     uint32_t rutRev_ = 0, flashUntil_ = 0;
     char     flash_[40] = "";
-    bool     armedDel_ = false;      /* "Borrar" pide un segundo toque */
+    bool     dirty_ = true;
+};
+
+/* ── EQUIPO: un equipo abierto (v5; antes el modo detalle de la lista) ── */
+class DeviceScreen : public Screen {
+public:
+    static void abrir(uint8_t id);   /* va a esta pantalla con ese equipo */
+
+    void enter(uint32_t now) override;
+    bool needsRender(uint32_t now) override;
+    void render(Frame& f, uint32_t now) override;
+    void onDown(int16_t x, int16_t y, uint32_t now) override;
+    void onMove(int16_t x, int16_t y, uint32_t now) override;
+    void onTap(int16_t x, int16_t y, uint32_t now) override;
+    void onRelease() override;
+
+private:
+    Device* dispositivo() const;
+    void    renderDetalle(Frame& f, Device& d);
+
+    uint8_t  id_ = 0;
+    bool     sliding_ = false;
+    int      slideValue_ = -1;
+    uint32_t hash_ = 0, lastPoll_ = 0, lastLive_ = 0;
+    bool     armed_ = false;         /* "Borrar" pide un segundo toque */
     uint32_t armedUntil_ = 0;
     bool     dirty_ = true;
 };
@@ -285,8 +301,7 @@ private:
     char            buf_[64] = "";
     size_t          len_ = 0;
     uint32_t        repeatAt_ = 0, blink_ = 0;
-    char            toast_[140] = "";
-    uint32_t        toastUntil_ = 0;
+    draw::Toast     toast_;
     uint32_t        seenRev_ = 0;
     bool            dirty_ = true;
 };
@@ -328,8 +343,7 @@ private:
     char              error_[48] = "";
     char              info_[64] = "";
     uint32_t          repeatAt_ = 0, blink_ = 0;
-    char              toast_[96] = "";
-    uint32_t          toastUntil_ = 0;
+    draw::Toast       toast_;
     bool              dirty_ = true;
 };
 

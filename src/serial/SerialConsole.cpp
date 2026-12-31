@@ -2,12 +2,19 @@
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
+#include <Preferences.h>
+#include <nvs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../../voice.h"
 #include "../app/Clock.h"
+#include "../display/Touch.h"
+#include "../app/App.h"
+#include "../app/Fabrica.h"
+#include "../../config.h"
+#include "../../net.h"
 #include "../chat/Conversation.h"
 #include "../config/PantallaConfig.h"
 #include "../display/Frame.h"
@@ -25,12 +32,12 @@ bool   s_overflow = false;
 
 void help() {
     Serial.println(F(
-        "\nEscribe una orden o una frase y pulsa Enter: va al chat de la pantalla y Jarvis responde.\n"
+        "\nEscribe una orden o una frase y pulsa Enter: va al chat de la pantalla y " PERFIL_NOMBRE " responde.\n"
         "Ordenes:\n"
         "  /ayuda             esta ayuda\n"
         "  /parar             corta la respuesta en curso\n"
         "  /borrar            borra el chat (y la memoria de la conversacion)\n"
-        "  /llm on|off        interpretar con el modelo o solo con las reglas de v3\n"
+        "  /llm on|off        interpretar con el modelo o solo con las reglas (perfil con LLM)\n"
         "  /conf 0.6          confianza minima para fiarse de la orden del modelo\n"
         "  /temp 0.7          temperatura de la charla (las ordenes van siempre sin azar)\n"
         "  /tokens 64         tokens maximos por respuesta\n"
@@ -41,7 +48,12 @@ void help() {
         "  /ir chat|equipos|estado|ajustes|qr   cambia de pestana;  /calibrar  tactil\n"
         "  /captura           vuelca la pantalla (python tools/captura.py la guarda en PNG)\n"
         "  /toque X Y         simula un toque en (X, Y)\n"
-        "Atajos de v3 (una letra sola): m = test del microfono, c = recalibrar, r = reiniciar"));
+        "  /fabrica           prueba de fabrica (informe con el numero de serie)\n"
+        "  /diag              serie, reinicios y memoria interna (para la prueba larga)\n"
+        "  /wit               prueba la conexion TLS con wit.ai\n"
+        "  /nvs [limpiar]     que ocupa la NVS; limpiar borra lo de otros firmwares\n"
+        "  /restablecer BORRAR  borra WiFi, tokens, equipos y rutinas y reinicia\n"
+        "Atajos (una letra sola): m = test del microfono, c = recalibrar, r = reiniciar"));
 }
 
 void status() {
@@ -166,6 +178,76 @@ void runCommand(const char* line) {
         else ui::go(ScreenId::CHAT);
     } else if (command(line, "/calibrar", &arg)) {
         ui::go(ScreenId::CALIB);
+    } else if (command(line, "/fabrica", &arg)) {
+        fabrica::prueba();
+    } else if (command(line, "/diag", &arg)) {
+        char causas[200];
+        app::causasReinicio(causas, sizeof causas);
+        Serial.printf("[diag] serie=%s fw=%s uptime=%lu s seguro=%d heap_int=%u min_int=%u bloque_int=%u psram=%u\n",
+                      fabrica::numeroSerie(), FW_VERSION, (unsigned long)(millis() / 1000), app::modoSeguro(),
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        Serial.printf("[diag] reinicios: %s\n", causas);
+    } else if (command(line, "/nvs", &arg) && !strcmp(arg, "limpiar")) {
+        /* Borra lo que otros firmwares dejaron en esta placa (la NVS es de 20 KB y,
+         * llena, no se guardan ni las sesiones web ni el historial). Conserva lo
+         * del asistente y lo del WiFi/radio. La calibracion (en RAM) se guarda
+         * despues en "pantalla", por si estaba en un espacio de otra version. */
+        static const char* const kNuestros[] = {"asistente", "pantalla", "diag", "web", "nvs.net80211", "phy"};
+        char lista[24][16];
+        int nl = 0;
+        nvs_iterator_t it = nullptr;
+        for (esp_err_t e = nvs_entry_find(NVS_DEFAULT_PART_NAME, nullptr, NVS_TYPE_ANY, &it); e == ESP_OK;
+             e = nvs_entry_next(&it)) {
+            nvs_entry_info_t info;
+            nvs_entry_info(it, &info);
+            bool nuestro = false, visto = false;
+            for (const char* k : kNuestros) nuestro |= !strcmp(info.namespace_name, k);
+            for (int i = 0; i < nl; i++) visto |= !strcmp(lista[i], info.namespace_name);
+            if (!nuestro && !visto && nl < 24) strlcpy(lista[nl++], info.namespace_name, sizeof lista[0]);
+        }
+        nvs_release_iterator(it);
+        for (int i = 0; i < nl; i++) {
+            Preferences p;
+            if (p.begin(lista[i], false)) {
+                p.clear();
+                p.end();
+                Serial.printf("[nvs] borrado \"%s\"\n", lista[i]);
+            }
+        }
+        Serial.printf("[nvs] calibracion %s\n", touch::saveCalibration() ? "guardada" : "NO guardada");
+        Serial.println(F("[nvs] listo: escribe /nvs para ver lo que queda"));
+    } else if (command(line, "/nvs", &arg)) {   /* que ocupa la NVS, por espacio de nombres */
+        nvs_stats_t st;
+        if (nvs_get_stats(nullptr, &st) == ESP_OK)
+            Serial.printf("[nvs] usadas %u, libres %u, espacios %u\n", (unsigned)st.used_entries,
+                          (unsigned)st.free_entries, (unsigned)st.namespace_count);
+        nvs_iterator_t it = nullptr;
+        esp_err_t e = nvs_entry_find(NVS_DEFAULT_PART_NAME, nullptr, NVS_TYPE_ANY, &it);
+        char ns[16] = "";
+        int n = 0;
+        while (e == ESP_OK) {
+            nvs_entry_info_t info;
+            nvs_entry_info(it, &info);
+            if (strcmp(info.namespace_name, ns) != 0) {
+                if (ns[0]) Serial.printf("[nvs]   %-15s %d claves\n", ns, n);
+                strlcpy(ns, info.namespace_name, sizeof ns);
+                n = 0;
+            }
+            n++;
+            e = nvs_entry_next(&it);
+        }
+        if (ns[0]) Serial.printf("[nvs]   %-15s %d claves\n", ns, n);
+        nvs_release_iterator(it);
+    } else if (command(line, "/wit", &arg)) {
+        String det;
+        const bool ok = Net::witTest(det);
+        Serial.printf("[wit] %s: %s\n", ok ? "OK" : "FALLO", det.c_str());
+    } else if (command(line, "/restablecer", &arg)) {
+        if (!strcmp(arg, "BORRAR")) fabrica::restablecer();
+        else Serial.println(F("[escribe /restablecer BORRAR para confirmar]"));
     } else {
         Serial.printf("[orden desconocida: %s]  /ayuda para la lista\n", line);
     }

@@ -4,6 +4,7 @@
 #include "devices.h"
 #include "gpio_map.h"
 #include <LittleFS.h>
+#include <driver/gpio.h>
 
 // Que pines necesita cada tipo y para que. El orden de pins[] sigue este.
 const DevTypeInfo DEV_TYPES[DT__N] = {
@@ -27,6 +28,13 @@ uint8_t  nextId  = 1;
 bool     ledcUsed[LEDC_MAX_CHANNELS] = { false };
 bool     dirty   = false;
 uint32_t dirtyAt = 0;
+Devices::Observador observador = nullptr;
+
+// Cambio de estado: guardado diferido + aviso (MQTT).
+void changed(const Device &d) {
+  Devices::markDirty();
+  if (observador) observador(d);
+}
 
 // ---------------------------------------------------------------------------
 //  LEDC / GPIO
@@ -72,6 +80,10 @@ bool attachHardware(Device &d, String &err) {
   for (int i = 0; i < MAX_PINS_PER_DEV; i++) {
     d.ledc[i] = -1;
     if (d.pins[i] < 0) continue;
+    // v5: el nivel de reposo ANTES de hacerlo salida. Antes pinMode iba primero
+    // y un rele activo en bajo se activaba un instante en cada arranque.
+    // (digitalWrite no escribe en un pin que aun no es GPIO: core 3.x)
+    gpio_set_level((gpio_num_t)d.pins[i], d.invert ? 1 : 0);
     pinMode(d.pins[i], OUTPUT);
     if (quierePwm && ti.pwmPins[i]) {
       int ch = allocLedc();
@@ -155,6 +167,7 @@ bool parseDevice(JsonObjectConst j, uint8_t selfId, Device &out, String &err) {
   if (caps & ~ti.capsAllowed)   { err = "Capacidad no permitida para este tipo"; return false; }
   out.caps = caps;
   out.invert = j["invert"] | false;
+  out.restore = j["restore"] | false;
   out.curtainStopAt = 0;
 
   // pines
@@ -208,7 +221,7 @@ void save() {
     const Device &d = devs[i];
     JsonObject o = arr.add<JsonObject>();
     o["id"] = d.id; o["name"] = d.name; o["type"] = DEV_TYPES[d.type].key;
-    o["caps"] = d.caps; o["invert"] = d.invert;
+    o["caps"] = d.caps; o["invert"] = d.invert; o["restore"] = d.restore;
     JsonArray p = o["pins"].to<JsonArray>();
     for (int k = 0; k < MAX_PINS_PER_DEV; k++) p.add(d.pins[k]);
     JsonObject s = o["state"].to<JsonObject>();
@@ -224,7 +237,7 @@ void save() {
   Serial.printf("[dev] guardados %u dispositivos\n", nDevs);
 }
 
-void load() {
+void load(bool seguro) {
   File f = LittleFS.open(DEVICES_FILE, "r");
   if (!f) { Serial.println("[dev] sin devices.json (primer arranque)"); return; }
   JsonDocument doc;
@@ -242,6 +255,9 @@ void load() {
     d.on = s["on"] | false; d.brightness = s["bri"] | 100;
     d.r = s["r"] | 255; d.g = s["g"] | 255; d.b = s["b"] | 255;
     d.position = s["pos"] | 0; d.speed = s["spd"] | 100; d.dir = s["dir"] | false;
+    // v5: tras un corte de luz, apagado salvo que el equipo pida "ultimo estado"
+    // (un calefactor o una bomba no deben volver a encenderse solos).
+    if (!d.restore || seguro) d.on = d.type == DT_CURTAIN ? d.on : false;
     devs[nDevs] = d;
     if (!attachHardware(devs[nDevs], err)) { Serial.printf("[dev] \"%s\": %s\n", d.name, err.c_str()); continue; }
     applyHardware(devs[nDevs]);
@@ -257,9 +273,18 @@ void load() {
 // ---------------------------------------------------------------------------
 namespace Devices {
 
-void begin() {
+void begin(bool seguro) {
   if (!LittleFS.begin(true)) Serial.println("[dev] LittleFS no disponible");
-  load();
+  load(seguro);
+}
+
+void onChange(Observador o) { observador = o; }
+
+int level(const Device &d) {
+  if (d.caps & CAP_BRIGHTNESS) return d.brightness;
+  if (d.caps & CAP_POSITION) return d.position;
+  if (d.caps & CAP_SPEED) return d.speed;
+  return -1;
 }
 
 void markDirty() { dirty = true; dirtyAt = millis(); }
@@ -335,7 +360,7 @@ bool setPower(Device &d, bool on) {
   if (!(d.caps & CAP_POWER) && d.type != DT_CURTAIN) return false;
   if (d.type == DT_CURTAIN) return setPosition(d, on ? 100 : 0);
   d.on = on;
-  applyHardware(d); markDirty();
+  applyHardware(d); changed(d);
   return true;
 }
 
@@ -343,14 +368,14 @@ bool setBrightness(Device &d, int pct) {
   if (!(d.caps & CAP_BRIGHTNESS)) return false;
   d.brightness = constrain(pct, 0, 100);
   d.on = d.brightness > 0;
-  applyHardware(d); markDirty();
+  applyHardware(d); changed(d);
   return true;
 }
 
 bool setColor(Device &d, uint8_t r, uint8_t g, uint8_t b) {
   if (!(d.caps & CAP_COLOR)) return false;
   d.r = r; d.g = g; d.b = b; d.on = true;
-  applyHardware(d); markDirty();
+  applyHardware(d); changed(d);
   return true;
 }
 
@@ -358,7 +383,7 @@ bool setPosition(Device &d, int pct) {
   if (!(d.caps & CAP_POSITION)) return false;
   pct = constrain(pct, 0, 100);
   int delta = pct - d.position;
-  if (delta == 0) { stop(d); return true; }
+  if (delta == 0) { stop(d); changed(d); return true; }
   // Recorrido completo ~10 s (relés abrir/cerrar). Se mueve por tiempo.
   const uint32_t travelMs = 10000;
   uint32_t ms = (uint32_t)abs(delta) * travelMs / 100;
@@ -366,7 +391,7 @@ bool setPosition(Device &d, int pct) {
   writeOut(d, 1, delta < 0 ? 255 : 0);            // cerrar
   d.curtainStopAt = millis() + ms;
   d.position = pct; d.on = pct > 0;
-  markDirty();
+  changed(d);
   return true;
 }
 
@@ -374,14 +399,14 @@ bool setSpeed(Device &d, int pct) {
   if (!(d.caps & CAP_SPEED)) return false;
   d.speed = constrain(pct, 0, 100);
   d.on = d.speed > 0;
-  applyHardware(d); markDirty();
+  applyHardware(d); changed(d);
   return true;
 }
 
 bool setDirection(Device &d, bool dir) {
   if (!(d.caps & CAP_DIRECTION)) return false;
   d.dir = dir;
-  applyHardware(d); markDirty();
+  applyHardware(d); changed(d);
   return true;
 }
 
@@ -401,7 +426,7 @@ const char *capsToString(uint8_t caps, char *buf, size_t n) {
 
 void toJson(const Device &d, JsonObject o) {
   o["id"] = d.id; o["name"] = d.name; o["type"] = DEV_TYPES[d.type].key;
-  o["caps"] = d.caps; o["invert"] = d.invert;
+  o["caps"] = d.caps; o["invert"] = d.invert; o["restore"] = d.restore;
   JsonArray p = o["pins"].to<JsonArray>();
   for (int k = 0; k < MAX_PINS_PER_DEV; k++) if (d.pins[k] >= 0) p.add(d.pins[k]);
   JsonObject s = o["state"].to<JsonObject>();
@@ -426,6 +451,14 @@ void gpioToJson(JsonArray a) {
 int pwmChannelsUsed() {
   int n = 0;
   for (int c = 0; c < LEDC_MAX_CHANNELS; c++) if (ledcUsed[c]) n++;
+  return n;
+}
+
+int pwmNeeded(DevType t, uint8_t caps) { return ::pwmNeeded(t, caps); }
+
+int names(const char **out, int max) {
+  int n = 0;
+  for (uint8_t i = 0; i < nDevs && n < max; i++) out[n++] = devs[i].name;
   return n;
 }
 

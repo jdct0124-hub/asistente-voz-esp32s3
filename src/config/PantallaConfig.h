@@ -1,6 +1,6 @@
 /*
  * PantallaConfig.h — Pines de la TFT y constantes de la pantalla y del LLM.
- * (Las del asistente de voz siguen en config.h, de v3.)
+ * (Las del asistente de voz siguen en config.h.)
  *
  * Pantalla, tactil y CS de la microSD: los mismos que ld2450_radar_screen
  * (CONEXIONES_S3.md). No chocan con el microfono (4/5/6) ni con el LED (48);
@@ -11,6 +11,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include "Perfil.h"
 
 #if !defined(ARDUINO_ESP32S3_DEV) && !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(HOST_TEST)
 #error "Este firmware es para ESP32-S3 (placa: ESP32S3 Dev Module, PSRAM: OPI)"
@@ -42,12 +44,12 @@ constexpr uint8_t  LLM_TASK_CORE  = 0;
 constexpr size_t   LLM_INTERNAL_MAX = 2048;  /* solo activaciones pequenas en RAM interna: el
                                                  TLS de wit.ai necesita >32 KB contiguos (medido) */
 constexpr size_t   PROMPT_MAX_BYTES = 256;
-constexpr uint32_t VOICE_RESULT_TIMEOUT_MS = 15000;   /* voz espera a LLM + motor */
 
 /* ── UI ── */
 constexpr uint32_t UI_MIN_FRAME_MS = 40;     /* tope 25 FPS al recomponer */
 
-#define NVS_NAMESPACE        "jarvis"
+#define NVS_NAMESPACE        "pantalla"      /* preferencias y calibracion (v3 y v5) */
+#define NVS_LEGACY_NS_V4     "jarvis"        /* donde guardaba la v4: se migra al arrancar */
 #define NVS_LEGACY_TOUCH_NS  "ld2450hmi"     /* calibracion hecha con el firmware del radar */
 #define NVS_LEGACY_TOUCH_NS2 "llmchat"       /* ... o con esp32s3_llm_chat */
 

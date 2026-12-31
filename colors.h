@@ -61,6 +61,14 @@ static const ColorDef COLORES[] = {
   { "rosado",         255, 105, 180 },
   { "marfil",         255, 250, 220 },
   { "blanco",         255, 255, 255 },
+  // femeninos: "la lampara roja", "la luz blanca"
+  { "roja",           255,   0,   0 },
+  { "anaranjada",     255,  90,   0 },
+  { "dorada",         255, 170,   0 },
+  { "amarilla",       255, 200,   0 },
+  { "morada",         128,   0, 255 },
+  { "rosada",         255, 105, 180 },
+  { "blanca",         255, 255, 255 },
 };
 static const size_t COLORES_N = sizeof(COLORES) / sizeof(COLORES[0]);
 

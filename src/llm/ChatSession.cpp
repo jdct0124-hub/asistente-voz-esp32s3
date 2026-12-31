@@ -1,3 +1,5 @@
+#include "../config/Perfil.h"
+#if CON_LLM   /* sin LLM no se compila (ver Perfil.h) */
 #include "ChatSession.h"
 
 #include <math.h>
@@ -138,3 +140,5 @@ bool ChatSession::next(char* piece, size_t cap) {
 }
 
 }  // namespace llm
+
+#endif  // CON_LLM

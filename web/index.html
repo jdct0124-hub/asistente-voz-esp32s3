@@ -307,7 +307,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;t
       <div class="vu" style="margin:8px 0"><i id="vu"></i><b id="vuMark"></b></div>
       <div class="xs mut" id="vuNum"></div>
       <div class="row wrap" style="margin-top:10px">
-        <button class="btn" id="recBtn"><svg class="i"><use href="#i-rec"/></svg>Grabar 5 s y escuchar</button>
+        <button class="btn" id="recBtn" style="display:none"><svg class="i"><use href="#i-rec"/></svg>Grabar 5 s y escuchar</button>
         <button class="btn" id="recal"><svg class="i"><use href="#i-refresh"/></svg>Recalibrar ruido</button>
       </div>
       <div id="audioWrap" style="display:none;margin-top:10px">
@@ -384,6 +384,24 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;t
       <details style="margin-top:10px"><summary class="sm mut" style="cursor:pointer">Mapa de GPIO del ESP32-S3</summary><div style="overflow:auto;margin-top:8px"><table id="gpioTable"></table></div></details>
       <div class="row wrap" style="margin-top:12px"><button class="btn d" id="restart"><svg class="i"><use href="#i-rot"/></svg>Reiniciar placa</button></div>
     </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-refresh"/></svg>Actualizar firmware</h2>
+      <div class="xs mut">Solo se instalan paquetes <b>.avota</b> firmados (tools/firmar_ota.py). Si la versión nueva falla al arrancar, la placa vuelve sola a la anterior.</div>
+      <div class="row wrap" style="margin-top:10px"><input type="file" id="otaFile" accept=".avota"><button class="btn p" id="otaGo">Instalar</button></div>
+      <div class="vu" style="margin:8px 0"><i id="otaBar" style="width:0"></i></div>
+      <div id="otaMsg"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2><svg class="i"><use href="#i-lock"/></svg>Seguridad</h2>
+      <div class="sm" id="diagInfo"></div>
+      <div class="row wrap" style="margin-top:12px">
+        <button class="btn" id="logoutAll">Cerrar todas las sesiones web</button>
+        <button class="btn d" id="factory">Restablecer de fábrica</button>
+      </div>
+      <div class="xs mut" style="margin-top:6px">Restablecer borra la WiFi, los tokens, los equipos y las rutinas. También se puede manteniendo pulsado BOOT 10 s.</div>
+    </div>
   </section>
   </main>
 </div>
@@ -405,6 +423,14 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;t
   <div class="row" style="margin-top:16px"><button class="btn" id="passCancel">Cancelar</button><button class="btn p sp" id="passOk">Conectar</button></div>
 </div></div>
 
+<div class="ov" id="ovPin"><div class="md">
+  <h2>Vincular este navegador</h2>
+  <div class="sm mut">Escribe el PIN de 6 cifras que aparece en la pantalla de la placa (Ajustes, o el icono QR). Solo se pide una vez en cada navegador.</div>
+  <input type="text" id="pinIn" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="margin-top:12px;font-size:1.6em;letter-spacing:.3em;text-align:center">
+  <div id="pinMsg"></div>
+  <div class="row" style="margin-top:16px"><button class="btn p sp" id="pinOk">Vincular</button></div>
+</div></div>
+
 <div class="ov" id="ovConfirm"><div class="md">
   <h2 id="cfTitle">¿Seguro?</h2><div class="sm mut" id="cfText"></div>
   <div class="row" style="margin-top:16px"><button class="btn" id="cfNo">Cancelar</button><button class="btn d sp" id="cfYes"><svg class="i"><use href="#i-trash"/></svg>Eliminar</button></div>
@@ -413,7 +439,14 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;t
 <script>
 /* ============================================================ utilidades */
 const $=s=>document.getElementById(s), $$=s=>document.querySelectorAll(s);
-const api=(p,m='GET',b)=>fetch('/api'+p,{method:m,headers:b?{'Content-Type':'application/json'}:{},body:b?JSON.stringify(b):undefined}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok&&!j.error)j.error='HTTP '+r.status;return j;});
+const api=(p,m='GET',b)=>fetch('/api'+p,{method:m,headers:b?{'Content-Type':'application/json'}:{},body:b?JSON.stringify(b):undefined}).then(async r=>{const j=await r.json().catch(()=>({}));if(r.status===401&&j.auth)pedirPin();if(!r.ok&&!j.error)j.error='HTTP '+r.status;return j;});
+/* v5: la placa pide el PIN que muestra su pantalla (una vez por navegador) */
+let pinAbierto=false;
+function pedirPin(){if(pinAbierto)return;pinAbierto=true;$('pinIn').value='';msg($('pinMsg'),'');$('ovPin').classList.add('on');setTimeout(()=>$('pinIn').focus(),50);}
+async function enviarPin(){const pin=$('pinIn').value.trim();if(!/^\d{6}$/.test(pin))return msg($('pinMsg'),'Son 6 cifras','err');
+  const r=await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin})}).then(x=>x.json()).catch(()=>({error:'Sin conexión con la placa'}));
+  if(r.ok){$('ovPin').classList.remove('on');pinAbierto=false;location.reload();return;}
+  msg($('pinMsg'),esc(r.error||'PIN incorrecto')+(r.espera?' ('+r.espera+' s)':''),'err');}
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const I=(n,cls='i')=>`<svg class="${cls}"><use href="#i-${n}"/></svg>`;
 const msg=(el,t,k='')=>{el.innerHTML=t?`<div class="msg ${k}">${k==='ok'?I('okc'):k==='err'?I('xc'):k==='warn'?I('alert'):''}<span>${t}</span></div>`:'';};
@@ -454,6 +487,7 @@ const FLOWSTEP={off:-1,idle:0,recording:0,listening:0,thinking:1,executing:3,ok:
 let st=null,devs=[],lastHistKey='';
 async function poll(){
   try{st=await api('/status');}catch(e){return;}
+  if(st.servicio)$('recBtn').style.display='';
   const w=st.wifi,a=st.assistant;
   const pw=$('pWifi');pw.className='pill '+(w.connected?'ok':'err');pw.innerHTML='<i></i>'+I('wifi')+'<span class="t">'+(w.connected?esc(w.ssid)+' '+w.pct+'%':'Sin WiFi')+'</span>';
   $('pWit').className='pill '+(a.witConfigured?'ok':'warn');$('pWit').innerHTML='<i></i>'+I('cloud')+'<span class="t">wit.ai</span>';
@@ -527,7 +561,7 @@ async function setState(id,body){const r=await api('/devices/'+id+'/state','POST
 
 /* ---- asistente de alta/edición ---- */
 let wz={step:0,d:null,editId:0};
-function openWizard(dev){wz={step:0,editId:dev?dev.id:0,d:dev?{name:dev.name,type:dev.type,caps:dev.caps,pins:[...dev.pins],invert:dev.invert}:{name:'',type:'',caps:0,pins:[],invert:false}};
+function openWizard(dev){wz={step:0,editId:dev?dev.id:0,d:dev?{name:dev.name,type:dev.type,caps:dev.caps,pins:[...dev.pins],invert:dev.invert,restore:!!dev.restore}:{name:'',type:'',caps:0,pins:[],invert:false,restore:false}};
   $('wzTitle').textContent=dev?'Configurar '+dev.name:'Agregar dispositivo';$('ovDev').classList.add('on');renderWz();}
 $('addDev').onclick=async()=>{await loadGpio();openWizard(null);};
 async function editDev(id){await loadGpio();openWizard(devs.find(d=>d.id===id));}
@@ -538,8 +572,8 @@ function renderWz(){const B=$('wzBody');msg($('wzMsg'),'');$$('.steps i').forEac
   if(wz.step===0){B.innerHTML=`<h3>¿Qué dispositivo quieres agregar?</h3><div class="tgrid">${gpioInfo.types.map(t=>`<button class="${wz.d.type===t.key?'on':''}" data-t="${t.key}">${I(ICON[t.key]||'sliders')}${t.label}</button>`).join('')}</div>`;
     $$('#wzBody button').forEach(b=>b.onclick=()=>{wz.d.type=b.dataset.t;wz.d.caps=typeInfo().capsDefault;wz.d.pins=[];renderWz();});}
   else if(wz.step===1){B.innerHTML=`<h3>Nombre</h3><input type="text" id="wzName" placeholder="Ej: Luz sala" value="${esc(wz.d.name)}" maxlength="23" autocapitalize="off"><div class="xs mut" style="margin-top:6px">Es el nombre que dirás por voz: «enciende la <b>luz sala</b>». Corto y distinto de los demás.</div>`;setTimeout(()=>$('wzName').focus(),50);}
-  else if(wz.step===2){const t=typeInfo();B.innerHTML=`<h3>Capacidades</h3>`+[1,2,4,8,16,32].map(c=>{const ok=t.capsAllowed&c;return`<label class="chk ${ok?'':'dis'}"><input type="checkbox" data-c="${c}" ${wz.d.caps&c?'checked':''} ${ok?'':'disabled'}>${CAPN[c]}${!ok?'<span class="xs mut sp">no aplica</span>':''}</label>`;}).join('')+`<label class="chk" style="margin-top:14px"><input type="checkbox" id="wzInv" ${wz.d.invert?'checked':''}>Salida invertida (relés activos en bajo)</label><div class="xs mut">Brillo, velocidad y color usan PWM: el ESP32-S3 tiene ${gpioInfo.pwmMax} canales y hay ${gpioInfo.pwmUsed} en uso.</div>`;
-    $$('#wzBody input[data-c]').forEach(i=>i.onchange=()=>{wz.d.caps=i.checked?wz.d.caps|+i.dataset.c:wz.d.caps&~+i.dataset.c;});$('wzInv').onchange=e=>wz.d.invert=e.target.checked;}
+  else if(wz.step===2){const t=typeInfo();B.innerHTML=`<h3>Capacidades</h3>`+[1,2,4,8,16,32].map(c=>{const ok=t.capsAllowed&c;return`<label class="chk ${ok?'':'dis'}"><input type="checkbox" data-c="${c}" ${wz.d.caps&c?'checked':''} ${ok?'':'disabled'}>${CAPN[c]}${!ok?'<span class="xs mut sp">no aplica</span>':''}</label>`;}).join('')+`<label class="chk" style="margin-top:14px"><input type="checkbox" id="wzInv" ${wz.d.invert?'checked':''}>Salida invertida (relés activos en bajo)</label><label class="chk"><input type="checkbox" id="wzRes" ${wz.d.restore?'checked':''}>Al volver la luz, recuperar su último estado (si no, arranca apagado)</label><div class="xs mut">Brillo, velocidad y color usan PWM: el ESP32-S3 tiene ${gpioInfo.pwmMax} canales y hay ${gpioInfo.pwmUsed} en uso.</div>`;
+    $$('#wzBody input[data-c]').forEach(i=>i.onchange=()=>{wz.d.caps=i.checked?wz.d.caps|+i.dataset.c:wz.d.caps&~+i.dataset.c;});$('wzInv').onchange=e=>wz.d.invert=e.target.checked;$('wzRes').onchange=e=>wz.d.restore=e.target.checked;}
   else{const t=typeInfo();const n=wz.d.type==='custom'?4:t.nPins;
     const opts=sel=>gpioInfo.pins.map(g=>{const u=pinUsedBy(g.pin);const dis=g.clase>=2||u;const lab=`GPIO ${g.pin}`+(u?` — ocupado: ${u.usado} (${u.rol})`:g.clase===3?` — reservado: ${g.nota}`:g.clase===2?` — sistema: ${g.nota}`:g.clase===1?` — ${g.nota}`:' — disponible');return`<option value="${g.pin}" ${dis?'disabled':''} ${sel===g.pin?'selected':''}>${lab}</option>`;}).join('');
     B.innerHTML=`<h3>GPIO</h3>`+Array.from({length:n},(_,i)=>`<div class="gp"><label>${t.roles[i]||'pin '+(i+1)}${wz.d.type==='custom'&&i>0?' (opcional)':''}</label><select data-i="${i}"><option value="-1">— elegir —</option>${opts(wz.d.pins[i])}</select></div>`).join('')+`<div class="xs mut">Los pines ocupados, reservados o del sistema aparecen deshabilitados con el motivo. Se liberan solos al eliminar el dispositivo que los usa.</div>`;
@@ -551,7 +585,7 @@ $('wzNext').onclick=async()=>{
   if(wz.step===1){wz.d.name=$('wzName').value.trim();if(!wz.d.name)return msg($('wzMsg'),'Escribe un nombre','err');}
   if(wz.step===2&&!wz.d.caps)return msg($('wzMsg'),'Elige al menos una capacidad','err');
   if(wz.step<3){wz.step++;renderWz();return;}
-  const body={name:wz.d.name,type:wz.d.type,caps:wz.d.caps,pins:wz.d.pins.map(p=>p??-1),invert:wz.d.invert};
+  const body={name:wz.d.name,type:wz.d.type,caps:wz.d.caps,pins:wz.d.pins.map(p=>p??-1),invert:wz.d.invert,restore:wz.d.restore};
   $('wzNext').disabled=true;const r=wz.editId?await api('/devices/'+wz.editId,'PUT',body):await api('/devices','POST',body);$('wzNext').disabled=false;
   if(r.error)return msg($('wzMsg'),esc(r.error),'err');
   $('ovDev').classList.remove('on');loadDevices();};
@@ -579,6 +613,18 @@ $('witTest').onclick=async()=>{msg($('witMsg'),'Probando…');const r=await api(
 $('voiceSave').onclick=async()=>{const wm=(document.querySelector('input[name=wm]:checked')||{}).value||'offline';const r=await api('/settings','PUT',{wake:$('wake').value,wakeMode:wm,wakeSens:+$('wakeSens').value});msg($('voiceMsg'),r.ok?'Guardado':esc(r.error),r.ok?'ok':'err');};
 $('aioSave').onclick=async()=>{const r=await api('/settings','PUT',{aioUser:$('aioUser').value,aioKey:$('aioKey').value});msg($('aioMsg'),r.ok?'Guardado':esc(r.error),r.ok?'ok':'err');$('aioKey').value='';};
 $('restart').onclick=()=>{if(confirm('¿Reiniciar la placa?'))api('/system/restart','POST');};
+$('pinOk').onclick=enviarPin;$('pinIn').onkeydown=e=>{if(e.key==='Enter')enviarPin();};
+$('logoutAll').onclick=async()=>{if(!confirm('Todos los navegadores (también este) tendrán que volver a escribir el PIN. ¿Seguir?'))return;await api('/auth/logout','POST');location.reload();};
+$('factory').onclick=async()=>{const t=prompt('Se borrará TODO: WiFi, tokens, equipos y rutinas. Escribe BORRAR para confirmar.');if(t!=='BORRAR')return;
+  await api('/system/factory-reset','POST',{confirm:'BORRAR'});msg($('otaMsg'),'');document.body.innerHTML='<p style="padding:24px">Restableciendo… la placa abrirá su WiFi «Asistente-Voz». La clave está en su pantalla.</p>';};
+async function loadDiag(){const d=await api('/diag');if(!d.serie)return;
+  $('diagInfo').innerHTML=`Serie <b>${esc(d.serie)}</b> · firmware ${esc(d.fw)} (${esc(d.perfil)}) · hw ${esc(d.hw)}<br>Navegadores vinculados: ${d.sesiones}${d.modoSeguro?'<br><b style="color:var(--err)">MODO SEGURO</b>':''}<br><span class="xs mut">Reinicios: ${esc(d.reinicios)}</span>`;}
+$('otaGo').onclick=()=>{const f=$('otaFile').files[0];if(!f)return msg($('otaMsg'),'Elige un archivo .avota','err');
+  const fd=new FormData();fd.append('f',f,f.name);const x=new XMLHttpRequest();x.open('POST','/api/ota');
+  x.upload.onprogress=e=>{if(e.lengthComputable)$('otaBar').style.width=(100*e.loaded/e.total)+'%';};
+  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText);}catch(e){}if(x.status===401)return pedirPin();
+    msg($('otaMsg'),esc(j.msg||j.error||'HTTP '+x.status),j.fase==='listo'?'ok':'err');};
+  x.onerror=()=>msg($('otaMsg'),'Se cortó la conexión','err');msg($('otaMsg'),'Enviando…');x.send(fd);};
 
 /* ---- wifi ---- */
 let scanT=null;
@@ -600,7 +646,7 @@ function renderGpioTable(){if(!gpioInfo)return;const cl=['ok','warn','sys','no']
   $('gpioTable').innerHTML='<tr><th>GPIO</th><th>Estado</th><th>Detalle</th></tr>'+gpioInfo.pins.map(g=>`<tr><td>${g.pin}</td><td><span class="tag ${g.usado?'no':cl[g.clase]}">${g.usado?'en uso':tx[g.clase]}</span></td><td class="mut">${g.usado?esc(g.usado)+' ('+g.rol+')':esc(g.nota)}</td></tr>`).join('');}
 
 /* ============================================================ inicio */
-loadGpio();loadDevices();
+loadGpio();loadDevices();loadDiag();
 if(location.hash.length>1)go(location.hash.slice(1));
 window.onhashchange=()=>{const v=location.hash.slice(1);if(v&&v!==view)go(v);};
 </script>

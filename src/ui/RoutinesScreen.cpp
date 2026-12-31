@@ -104,10 +104,7 @@ bool RoutinesScreen::needsRender(uint32_t now) {
         seenRev_ = rutinas::revision();
         dirty_ = true;
     }
-    if (toastUntil_ && now >= toastUntil_) {
-        toastUntil_ = 0;
-        dirty_ = true;
-    }
+    if (toast_.vencio(now)) dirty_ = true;
     if (armed_ && now >= armedUntil_) {
         armed_ = false;
         dirty_ = true;
@@ -119,10 +116,7 @@ bool RoutinesScreen::needsRender(uint32_t now) {
     return dirty_;
 }
 
-void RoutinesScreen::toast(const char* msg, uint32_t now) {
-    strlcpy(toast_, msg, sizeof toast_);
-    toastUntil_ = now + kToastMs;
-}
+void RoutinesScreen::toast(const char* msg, uint32_t now) { toast_.mostrar(msg, now, kToastMs); }
 
 int RoutinesScreen::items(Item_* out) const {
     int n = 0;
@@ -189,13 +183,7 @@ void RoutinesScreen::startType(bool nombre) {
 
 void RoutinesScreen::onDown(int16_t x, int16_t y, uint32_t now) {
     if (phase_ == Phase::TYPE) {
-        if (y >= kb_.origin()) {
-            pressed_ = kb_.hit(x, y);
-            if (pressed_ >= 0 && kb_.key(pressed_).action == kb::Action::BACKSPACE) {
-                len_ = text::popCodepoint(buf_, len_);
-                repeatAt_ = now + 450;
-            }
-        }
+        if (y >= kb_.origin() && kb::apoyar(kb_, x, y, now, pressed_, repeatAt_)) len_ = text::popCodepoint(buf_, len_);
     } else {
         downY_ = y;
         pressed_ = y >= kTop && y < kBottom ? (int)(y - kTop + scroll_) : -1;   /* y del contenido */
@@ -204,19 +192,12 @@ void RoutinesScreen::onDown(int16_t x, int16_t y, uint32_t now) {
 }
 
 void RoutinesScreen::onMove(int16_t x, int16_t y, uint32_t) {
-    if (phase_ != Phase::TYPE || pressed_ < 0 || kb_.key(pressed_).action == kb::Action::BACKSPACE) return;
-    const int k = kb_.hit(x, y);
-    if (k >= 0 && k != pressed_ && kb_.key(k).action != kb::Action::BACKSPACE) {
-        pressed_ = k;
-        dirty_ = true;
-    }
+    if (phase_ == Phase::TYPE && kb::deslizar(kb_, x, y, pressed_)) dirty_ = true;
 }
 
 void RoutinesScreen::onHold(uint32_t now) {
-    if (phase_ != Phase::TYPE || pressed_ < 0 || kb_.key(pressed_).action != kb::Action::BACKSPACE) return;
-    if ((int32_t)(now - repeatAt_) < 0) return;
+    if (phase_ != Phase::TYPE || !kb::repetir(kb_, now, pressed_, repeatAt_)) return;
     len_ = text::popCodepoint(buf_, len_);
-    repeatAt_ = now + 80;
     dirty_ = true;
 }
 
@@ -354,9 +335,9 @@ void RoutinesScreen::tapPick(int16_t y) {
 }
 
 void RoutinesScreen::tapType(int16_t, int16_t y, uint32_t now) {
-    if (y < kb_.origin() || pressed_ < 0 || kb_.key(pressed_).action == kb::Action::BACKSPACE) return;
+    if (y < kb_.origin()) return;
     char out[8];
-    switch (kb_.press(pressed_, out, sizeof out, now)) {
+    switch (kb::levantar(kb_, pressed_, out, sizeof out, now)) {
         case kb::Action::CHAR:
         case kb::Action::SPACE: {
             const size_t n = strlen(out), cap = typingName_ ? rutinas::kNombre - 1 : rutinas::kAccion - 1;
@@ -380,15 +361,12 @@ void RoutinesScreen::tapType(int16_t, int16_t y, uint32_t now) {
 /* ── dibujo ───────────────────────────────────────────────────────────── */
 
 void RoutinesScreen::renderHeader(Frame& f, const char* title, const char* sub, bool plus) {
-    f.fillRect(0, 0, W, HEADER_H, theme::HEADER);
-    draw::backArrow(f, 16, 17, theme::HEADER_TEXT);
-    if (sub) {
-        draw::text(f, 32, 2, title, theme::HEADER_TEXT, pui::Estilo::MEDIO_N, W - 84);
-        draw::text(f, 32, 20, sub, theme::HEADER_SUB, pui::Estilo::PEQ, W - 84);
-    } else {
-        draw::text(f, 32, 8, title, theme::HEADER_TEXT, pui::Estilo::TITULO, W - 84);
-    }
-    if (plus) draw::icon(f, pui::Icono::MAS, W - 22, 17, theme::HEADER_TEXT, 24);
+    draw::Cabecera c{title};
+    c.sub = sub;
+    c.conIcono = plus;
+    c.icono = pui::Icono::MAS;
+    c.ladoIcono = 24;
+    draw::header(f, c);
 }
 
 void RoutinesScreen::renderList(Frame& f) {
@@ -556,12 +534,6 @@ void RoutinesScreen::render(Frame& f, uint32_t) {
         case Phase::PICK: renderPick(f); break;
         case Phase::TYPE: renderType(f); break;
     }
-    if (toastUntil_ && phase_ != Phase::TYPE) {   /* aviso flotante abajo */
-        pui::Lienzo L = draw::lienzo(f);
-        const int w = pui::ancho(toast_, pui::Estilo::PEQ_N) + 28;
-        const int tw = w > W - 16 ? W - 16 : w;
-        pui::rectRedondeado(L, (W - tw) / 2, kBottom - 40, tw, 30, 15, theme::TEXT, 235);
-        pui::textoCentrado(L, W / 2, kBottom - 30, toast_, theme::PAGE, pui::Estilo::PEQ_N, tw - 20);
-    }
+    if (phase_ != Phase::TYPE) toast_.render(f, kBottom);   /* aviso flotante abajo */
     dirty_ = false;
 }

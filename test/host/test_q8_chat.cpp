@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "../../src/config/Perfil.h"
+#if CON_LLM
 #include "../../src/llm/ChatSession.h"
 #include "../../src/llm/LlamaQ8.h"
 #include "test_util.h"
@@ -237,3 +239,5 @@ void testChatSession(const std::string& dir) {
         CHECK(!c2.init(zalloc));
     }
 }
+
+#endif  // CON_LLM

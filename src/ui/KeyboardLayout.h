@@ -42,6 +42,21 @@ constexpr int16_t kHeight = kTopPad + 4 * kRowH;   /* 110 px */
 constexpr int     kMaxKeys = 40;
 constexpr uint32_t kDoubleTapMs = 400;
 
+class Layout;
+
+/* v5 (Q2): los toques sobre el teclado, iguales en las cuatro pantallas que lo
+ * usan (Chat, WiFi, Rutinas, Nuevo equipo). Antes cada una los repetia:
+ *   apoyar    tecla bajo el dedo; true si es BORRAR (borra ya)
+ *   deslizar  corrige la tecla antes de soltar (no con BORRAR); true si cambio
+ *   repetir   mantener BORRAR: 450 ms y luego cada 70 ms; true = borra otra vez
+ *   levantar  la accion de la tecla (NONE con BORRAR o sin tecla)
+ * `tecla` y `repetirEn` son de la pantalla (la tecla resaltada la dibuja ella). */
+constexpr uint32_t kRepetirPrimeroMs = 450, kRepetirMs = 70;
+bool   apoyar(const Layout& k, int16_t x, int16_t y, uint32_t now, int& tecla, uint32_t& repetirEn);
+bool   deslizar(const Layout& k, int16_t x, int16_t y, int& tecla);
+bool   repetir(const Layout& k, uint32_t now, int tecla, uint32_t& repetirEn);
+Action levantar(Layout& k, int tecla, char* out, size_t cap, uint32_t now);
+
 class Layout {
 public:
     explicit Layout(int16_t originY = 0) { setOrigin(originY); }

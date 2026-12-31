@@ -21,6 +21,7 @@ constexpr int16_t kDragStartPx = 10;   /* menos que esto es temblor del panel re
 
 ChatScreen     s_chat;
 DevicesScreen  s_devices;
+DeviceScreen   s_equipo;
 StatusScreen   s_status;
 SettingsScreen s_settings;
 CalibScreen    s_calib;
@@ -59,6 +60,7 @@ Screen* screenFor(ScreenId id) {
         case ScreenId::RELOJ: return &s_reloj;
         case ScreenId::RUTINAS: return &s_rutinas;
         case ScreenId::NUEVO_EQUIPO: return &s_nuevo;
+        case ScreenId::EQUIPO: return &s_equipo;
         default: return &s_chat;
     }
 }
@@ -83,7 +85,7 @@ void drawTabs(Frame& f) {
     f.drawFastHLine(0, y0, SCREEN_W, theme::DIVIDER);
     for (int i = 0; i < 4; i++) {
         const bool on = kTabs[i].id == s_id || ((s_id == ScreenId::CALIB || s_id == ScreenId::WIFI || s_id == ScreenId::RUTINAS) && kTabs[i].id == ScreenId::SETTINGS) ||
-                        (s_id == ScreenId::NUEVO_EQUIPO && kTabs[i].id == ScreenId::DEVICES);
+                        ((s_id == ScreenId::NUEVO_EQUIPO || s_id == ScreenId::EQUIPO) && kTabs[i].id == ScreenId::DEVICES);
         const uint16_t c = on ? theme::SEND : theme::META;
         const int16_t cx = i * w + w / 2;
         if (on) f.fillRoundRect(cx - 18, y0 + 3, 36, 14, 7, theme::ROUND_HI);
