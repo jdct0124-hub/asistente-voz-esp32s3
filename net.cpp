@@ -23,6 +23,23 @@ uint32_t  restartAt = 0;
 uint32_t  lastReconnect = 0;
 bool      scanning = false;
 
+// Conexion por pasos (v3.3/v4.1): cada paso dura milisegundos, asi Net::loop()
+// nunca congela la pantalla ni la cola de ordenes. Antes tryConnect() bloqueaba
+// loop() hasta ~48 s (escaneo + 3 intentos de 15 s) cada vez que caia el WiFi.
+enum class Paso : uint8_t { LIBRE, ESCANEO, PAUSA, ESPERA };
+enum class Origen : uint8_t { ARRANQUE, PRUEBA, RECONEXION, PORTAL };
+struct Intento {
+  Paso     paso = Paso::LIBRE;
+  Origen   origen = Origen::ARRANQUE;
+  String   ssid, pass;          // la PRUEBA usa credenciales candidatas: se guardan solo si conecta
+  bool     keepAp = false;
+  uint8_t  numero = 0;
+  uint32_t t0 = 0;
+  int32_t  canal = 0;
+  uint8_t  bssid[6] = {0};
+} job;
+bool resultadoOk = false;     // ultimo intento terminado: true = conecto
+
 WiFiClient            mqttClient;
 Adafruit_MQTT_Client *mqtt = nullptr;
 uint32_t              mqttLastTry = 0;
@@ -60,46 +77,136 @@ void startMdns() {
   if (MDNS.begin(HOSTNAME)) { MDNS.addService("http", "tcp", 80); Serial.printf("[net] http://%s.local\n", HOSTNAME); }
 }
 
-// Conecta con diagnostico. keepAp = true mantiene el AP (prueba desde el portal).
-bool tryConnect(bool keepAp) {
-  if (cfg.ssid.length() == 0) { Settings::saveLastFail("No hay red configurada"); return false; }
+// lastFail va a NVS: solo se escribe si cambia (al reconectar cada 15 s con el
+// router apagado se repetiria el mismo texto y gastaria flash sin motivo).
+void setLastFail(const String &msg) {
+  if (msg != cfg.lastFail) Settings::saveLastFail(msg);
+}
+
+void terminar(bool ok, const String &fallo) {
+  job.paso = Paso::LIBRE;
+  resultadoOk = ok;
+  if (ok) setLastFail("");
+  else {
+    setLastFail(fallo);
+    // Solo si se llego a intentar unirse: si la red ni aparecio en el escaneo,
+    // la conexion actual sigue intacta y no hay que cortarla.
+    if (job.numero > 0) WiFi.disconnect(false, true);
+    if (job.keepAp) { WiFi.mode(WIFI_AP_STA); WiFi.softAP(AP_SSID); }
+  }
+}
+
+// Empieza a conectar sin esperar. keepAp = true mantiene el AP (portal).
+void empezar(Origen origen, String ssid, String pass, bool keepAp) {   // por valor: pueden venir de job
+  if (job.paso == Paso::ESCANEO) WiFi.scanDelete();
+  job = Intento();
+  job.origen = origen;
+  job.ssid = ssid;
+  job.pass = pass;
+  job.keepAp = keepAp;
+  if (ssid.length() == 0) { terminar(false, "No hay red configurada"); return; }
+  if (scanning) { WiFi.scanDelete(); scanning = false; }   // la web pidio otro escaneo: el nuestro manda
   WiFi.persistent(false);
   WiFi.mode(keepAp ? WIFI_AP_STA : WIFI_STA);
   WiFi.setHostname(HOSTNAME);
   WiFi.setSleep(false);
   WiFi.setAutoReconnect(true);
   WiFi.setMinSecurity(WIFI_AUTH_WPA_PSK);
+  WiFi.scanNetworks(true, true);                 // asincrono, incluye ocultas
+  job.paso = Paso::ESCANEO;
+}
 
-  int n = WiFi.scanNetworks(false, true), idx = -1;
-  for (int i = 0; i < n; i++)
-    if (WiFi.SSID(i) == cfg.ssid && (idx < 0 || WiFi.RSSI(i) > WiFi.RSSI(idx))) idx = i;
-  if (idx < 0) {
-    WiFi.scanDelete();
-    Settings::saveLastFail("No se encontro la red \"" + cfg.ssid + "\" (el ESP32 solo usa 2.4 GHz)");
-    return false;
-  }
-  int32_t canal = WiFi.channel(idx);
-  uint8_t bssid[6]; memcpy(bssid, WiFi.BSSID(idx), 6);
-  Serial.printf("[net] \"%s\" canal %d, %d dBm\n", cfg.ssid.c_str(), canal, WiFi.RSSI(idx));
-  WiFi.scanDelete();
+// Un paso de la conexion. Devuelve true cuando el intento ha terminado.
+bool avanzar() {
+  switch (job.paso) {
+    case Paso::LIBRE:
+      return true;
 
-  for (int intento = 1; intento <= CONNECT_ATTEMPTS; intento++) {
-    lastReason = 0;
-    WiFi.disconnect(false, true);
-    delay(200);
-    WiFi.begin(cfg.ssid.c_str(), cfg.pass.c_str(), canal, bssid, true);
-    uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < CONNECT_TIMEOUT_MS) {
-      if (keepAp) dns.processNextRequest();
-      delay(100);
+    case Paso::ESCANEO: {
+      const int n = WiFi.scanComplete();
+      if (n == WIFI_SCAN_RUNNING) return false;
+      int idx = -1;
+      for (int i = 0; i < n; i++)
+        if (WiFi.SSID(i) == job.ssid && (idx < 0 || WiFi.RSSI(i) > WiFi.RSSI(idx))) idx = i;
+      if (idx < 0) {
+        WiFi.scanDelete();
+        terminar(false, "No se encontro la red \"" + job.ssid + "\" (el ESP32 solo usa 2.4 GHz)");
+        return true;
+      }
+      job.canal = WiFi.channel(idx);
+      memcpy(job.bssid, WiFi.BSSID(idx), 6);
+      Serial.printf("[net] \"%s\" canal %d, %d dBm\n", job.ssid.c_str(), (int)job.canal, WiFi.RSSI(idx));
+      WiFi.scanDelete();
+      job.numero = 1;
+      lastReason = 0;
+      WiFi.disconnect(false, true);
+      job.t0 = millis();
+      job.paso = Paso::PAUSA;
+      return false;
     }
-    if (WiFi.status() == WL_CONNECTED) { Settings::saveLastFail(""); return true; }
-    Serial.printf("[net] intento %d fallo (%d: %s)\n", intento, lastReason, reasonText(lastReason).c_str());
-    if (lastReason == WIFI_REASON_AUTH_FAIL || lastReason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT) break;
+
+    case Paso::PAUSA:                              // 200 ms tras disconnect, sin delay()
+      if (millis() - job.t0 < 200) return false;
+      WiFi.begin(job.ssid.c_str(), job.pass.c_str(), job.canal, job.bssid, true);
+      job.t0 = millis();
+      job.paso = Paso::ESPERA;
+      return false;
+
+    case Paso::ESPERA: {
+      if (WiFi.status() == WL_CONNECTED) { terminar(true, ""); return true; }
+      if (millis() - job.t0 < CONNECT_TIMEOUT_MS) return false;
+      Serial.printf("[net] intento %u fallo (%d: %s)\n", job.numero, lastReason, reasonText(lastReason).c_str());
+      const bool clave = lastReason == WIFI_REASON_AUTH_FAIL || lastReason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT;
+      if (clave || job.numero >= CONNECT_ATTEMPTS) {
+        terminar(false, reasonText(lastReason) + " [codigo " + String(lastReason) + "]");
+        return true;
+      }
+      job.numero++;
+      lastReason = 0;
+      WiFi.disconnect(false, true);
+      job.t0 = millis();
+      job.paso = Paso::PAUSA;
+      return false;
+    }
   }
-  Settings::saveLastFail(reasonText(lastReason) + " [codigo " + String(lastReason) + "]");
-  WiFi.disconnect(false, true);
-  return false;
+  return true;
+}
+
+// Al terminar un intento lanzado desde loop(): que hacer con el resultado.
+void alTerminar() {
+  switch (job.origen) {
+    case Origen::PRUEBA:
+      if (resultadoOk) {
+        cfg.ssid = job.ssid;                       // ahora si: la red funciona, se guarda
+        cfg.pass = job.pass;
+        Settings::save();
+        test = WT_OK;
+        if (netMode == NET_PORTAL) {
+          testMsg = "Conectado a \"" + cfg.ssid + "\" con IP " + WiFi.localIP().toString() + ". Reiniciando...";
+          restartAt = millis() + 6000;
+        } else {
+          testMsg = "Conectado a \"" + cfg.ssid + "\" con IP " + WiFi.localIP().toString();
+          netMode = NET_CONNECTED;
+          startMdns();
+        }
+      } else {
+        test = WT_FAIL;                            // cfg intacto: la red anterior sigue guardada
+        testMsg = cfg.lastFail;
+        lastReconnect = millis() - 16000;          // volver a la red buena ya, sin esperar 15 s
+      }
+      break;
+    case Origen::PORTAL:
+      if (resultadoOk) {
+        Serial.println("[net] conectado: reinicio para salir del portal");
+        restartAt = millis() + 1500;
+      }
+      break;
+    case Origen::RECONEXION:
+      if (resultadoOk) { Serial.printf("[net] restablecido, IP %s\n", WiFi.localIP().toString().c_str()); startMdns(); }
+      break;
+    case Origen::ARRANQUE:
+      break;
+  }
 }
 
 void mqttEnsure() {
@@ -119,7 +226,10 @@ namespace Net {
 
 void begin() {
   WiFi.onEvent(onEvent);
-  if (tryConnect(false)) {
+  // En el arranque si se espera: no hay nada mas que atender todavia.
+  empezar(Origen::ARRANQUE, cfg.ssid, cfg.pass, false);
+  while (!avanzar()) delay(50);
+  if (resultadoOk) {
     netMode = NET_CONNECTED;
     Serial.printf("[net] WiFi OK  IP %s\n", WiFi.localIP().toString().c_str());
     startMdns();
@@ -132,45 +242,37 @@ void begin() {
 void loop() {
   if (netMode == NET_PORTAL) dns.processNextRequest();
 
-  // Prueba de red pedida desde la web (con el AP vivo si estamos en portal).
+  // Intento en curso: un paso y fuera.
+  if (job.paso != Paso::LIBRE) {
+    if (avanzar()) alTerminar();
+  }
+
+  // Prueba de red pedida desde la web o la pantalla (con el AP vivo si estamos
+  // en portal). Si habia una reconexion en marcha, la prueba la sustituye.
   if (test == WT_PENDING) {
     test = WT_RUNNING;
-    bool keepAp = (netMode == NET_PORTAL);
-    if (tryConnect(keepAp)) {
-      test = WT_OK;
-      testMsg = "Conectado a \"" + cfg.ssid + "\" con IP " + WiFi.localIP().toString() + ". Reiniciando...";
-      restartAt = millis() + 6000;
-    } else {
-      test = WT_FAIL;
-      testMsg = cfg.lastFail;
-      if (keepAp) { WiFi.mode(WIFI_AP_STA); WiFi.softAP(AP_SSID); }
-    }
+    empezar(Origen::PRUEBA, job.ssid, job.pass, netMode == NET_PORTAL);
+    if (job.paso == Paso::LIBRE) alTerminar();     // fallo inmediato (sin nombre de red)
   }
-  if (restartAt && (int32_t)(millis() - restartAt) >= 0) ESP.restart();   // v4: seguro al desbordar millis()
+  if (restartAt && (int32_t)(millis() - restartAt) >= 0) ESP.restart();   // seguro al desbordar millis()
 
-  // v4: en portal con una red guardada, reintentar cada 60 s. Caso tipico: tras
-  // un corte de luz la placa arranca en segundos y el router tarda minutos; antes
-  // se quedaba en el portal hasta reiniciarla a mano.
+  // En portal con una red guardada, reintentar cada 60 s. Caso tipico: tras un
+  // corte de luz la placa arranca en segundos y el router tarda minutos.
   static uint32_t lastPortalTry = 0;
-  if (netMode == NET_PORTAL && test == WT_IDLE && cfg.ssid.length() && millis() - lastPortalTry > 60000) {
+  if (netMode == NET_PORTAL && job.paso == Paso::LIBRE && test != WT_RUNNING && !restartAt &&
+      cfg.ssid.length() && millis() - lastPortalTry > 60000) {
     lastPortalTry = millis();
     Serial.printf("[net] reintentando \"%s\"...\n", cfg.ssid.c_str());
-    if (tryConnect(true)) {
-      Serial.println("[net] conectado: reinicio para salir del portal");
-      restartAt = millis() + 1500;
-    } else {
-      WiFi.mode(WIFI_AP_STA);
-      WiFi.softAP(AP_SSID);
-    }
+    empezar(Origen::PORTAL, cfg.ssid, cfg.pass, true);
   }
 
-  // Reconexion en marcha (cada 15 s como mucho).
-  if (netMode == NET_CONNECTED && WiFi.status() != WL_CONNECTED && test == WT_IDLE) {
-    if (millis() - lastReconnect > 15000) {
-      lastReconnect = millis();
-      Serial.println("[net] WiFi caido, reconectando...");
-      if (tryConnect(false)) { Serial.printf("[net] restablecido, IP %s\n", WiFi.localIP().toString().c_str()); startMdns(); }
-    }
+  // Reconexion en marcha (cada 15 s como mucho). Tras una prueba fallida
+  // tambien: antes se exigia test == WT_IDLE y nunca volvia a la red buena.
+  if (netMode == NET_CONNECTED && WiFi.status() != WL_CONNECTED && job.paso == Paso::LIBRE &&
+      test != WT_RUNNING && millis() - lastReconnect > 15000) {
+    lastReconnect = millis();
+    Serial.println("[net] WiFi caido, reconectando...");
+    empezar(Origen::RECONEXION, cfg.ssid, cfg.pass, false);
   }
 
   if (netMode == NET_CONNECTED && WiFi.status() == WL_CONNECTED) {
@@ -191,12 +293,14 @@ int signalPct() {
 String lastFail() { return cfg.lastFail; }
 
 void startScan() {
-  if (scanning) return;
+  if (scanning || job.paso != Paso::LIBRE) return;   // conectando: el escaneo es nuestro
   WiFi.scanNetworks(true, true);                 // asincrono, incluye ocultas
   scanning = true;
 }
 
 bool scanToJson(JsonArray a) {
+  if (job.paso != Paso::LIBRE) return false;        // aun conectando: "escaneando"
+  if (!scanning) return true;                       // nadie pidio escaneo: lista vacia
   int n = WiFi.scanComplete();
   if (n == WIFI_SCAN_RUNNING) return false;
   if (n == WIFI_SCAN_FAILED) { scanning = false; return true; }
@@ -223,16 +327,24 @@ bool scanToJson(JsonArray a) {
   return true;
 }
 
+// Las credenciales son CANDIDATAS: no se guardan hasta que conectan. Antes se
+// guardaban primero y una clave mal escrita borraba la red que funcionaba.
 void requestConnect(const String &ssid, const String &pass) {
-  cfg.ssid = ssid; cfg.ssid.trim();
-  if (pass.length()) { cfg.pass = pass; cfg.pass.trim(); }
-  Settings::save();
+  String s = ssid; s.trim();
+  String p = pass; p.trim();
+  if (p.length() == 0 && s == cfg.ssid) p = cfg.pass;   // misma red sin clave: la guardada
+  if (job.paso == Paso::ESCANEO) WiFi.scanDelete();
+  job.paso = Paso::LIBRE;                         // cancela una reconexion en curso
+  job.ssid = s;
+  job.pass = p;
   test = WT_PENDING;
-  testMsg = "Probando la red \"" + cfg.ssid + "\"...";
+  testMsg = "Probando la red \"" + s + "\"...";
 }
 
 WifiTest testState() { return test; }
 String testMessage() { return testMsg; }
+bool busy() { return job.paso != Paso::LIBRE || test == WT_PENDING; }
+String ssid() { return connected() ? WiFi.SSID() : cfg.ssid; }
 
 void disconnect() {
   cfg.ssid = ""; cfg.pass = "";

@@ -40,8 +40,8 @@ constexpr int16_t INPUT_H = 32;
 constexpr int16_t kLineH = 10;
 constexpr int16_t kPadX = 6, kPadTop = 5, kPadBottom = 3, kMetaRowH = 8;
 constexpr int16_t kBubbleMaxW = 240;
-constexpr int     kCols = (kBubbleMaxW - 2 * kPadX) / 6;   /* 38 caracteres */
-constexpr int     kChipCols = 46;
+constexpr int16_t kTextW = kBubbleMaxW - 2 * kPadX;   /* letra proporcional: ancho en px */
+constexpr int16_t kChipW = 276;
 constexpr int     kMaxLines = 80;
 constexpr int16_t kPillX = 5, kPillW = 268;
 constexpr int16_t kSendCx = 297;
@@ -72,17 +72,19 @@ const char* origenTag(chat::Origin o) {
     }
 }
 
-int16_t trimmedWidth(const Bubble& b, int i) {
-    int len = b.line[i].len;
+size_t trimmedLen(const Bubble& b, int i) {
+    size_t len = b.line[i].len;
     while (len > 0 && b.glyph[b.line[i].start + len - 1] == ' ') len--;
-    return (int16_t)(len * 6);
+    return len;
 }
+
+int16_t trimmedWidth(const Bubble& b, int i) { return draw::glyphsWidth(b.glyph + b.line[i].start, trimmedLen(b, i)); }
 
 void layoutBubble(const chat::Message& m, Bubble& b) {
     const bool sys = m.author == chat::Author::SYSTEM;
-    const int cols = sys ? kChipCols : kCols;
+    const int16_t maxW = sys ? kChipW : kTextW;
     b.n = text::toGlyphs(m.text, b.glyph, sizeof b.glyph);
-    const int total = text::wrap(b.glyph, b.n, cols, b.line, kMaxLines);
+    const int total = text::wrapPx(b.glyph, b.n, maxW, draw::glyphAdvance, b.line, kMaxLines);
     b.lines = total < kMaxLines ? total : kMaxLines;
     b.meta[0] = '\0';
     b.metaW = 0;
@@ -109,7 +111,7 @@ void layoutBubble(const chat::Message& m, Bubble& b) {
     if (const char* tag = origenTag(m.origin)) b.metaW += draw::tinyWidth(tag) + 4;
 
     const int16_t lastW = b.lines ? trimmedWidth(b, b.lines - 1) : 0;
-    b.metaInline = b.lines > 0 && lastW + 8 + b.metaW <= cols * 6;
+    b.metaInline = b.lines > 0 && lastW + 8 + b.metaW <= maxW;
     int16_t inner = b.metaInline ? (int16_t)(lastW + 8 + b.metaW) : b.metaW;
     if (textW > inner) inner = textW;
     b.w = (int16_t)(inner + 2 * kPadX);
@@ -124,19 +126,19 @@ int16_t gapBefore(const chat::Log& log, int i) {
 void drawBubble(Frame& f, const chat::Message& m, const Bubble& b, int16_t y, bool tail) {
     if (m.author == chat::Author::SYSTEM) {
         const int16_t x = (W - b.w) / 2;
-        f.fillRoundRect(x, y, b.w, b.h, 4, theme::CHIP);
+        draw::roundRect(f, x, y, b.w, b.h, 5, theme::CHIP);
         for (int i = 0; i < b.lines; i++) {
             const int16_t lw = trimmedWidth(b, i);
             draw::glyphs(f, (int16_t)(x + (b.w - lw) / 2), (int16_t)(y + 3 + i * kLineH),
-                         b.glyph + b.line[i].start, (size_t)(lw / 6), theme::CHIP_TEXT);
+                         b.glyph + b.line[i].start, trimmedLen(b, i), theme::CHIP_TEXT);
         }
         return;
     }
     const bool user = m.author == chat::Author::USER;
     const uint16_t color = user ? theme::BUBBLE_OUT : theme::BUBBLE_IN;
     const int16_t x = user ? (int16_t)(W - 8 - b.w) : 8;
-    f.drawFastHLine(x + 4, y + b.h, b.w - 8, theme::SHADOW);
-    f.fillRoundRect(x, y, b.w, b.h, 6, color);
+    draw::roundRect(f, x, y + 1, b.w, b.h, 7, theme::SHADOW);
+    draw::roundRect(f, x, y, b.w, b.h, 7, color);
     if (tail) {   /* pico en la esquina superior del primer mensaje de cada tanda */
         if (user) {
             f.fillRect(x + b.w - 6, y, 6, 6, color);
@@ -148,14 +150,13 @@ void drawBubble(Frame& f, const chat::Message& m, const Bubble& b, int16_t y, bo
     }
     for (int i = 0; i < b.lines; i++) {
         const char* g = b.glyph + b.line[i].start;
-        size_t n = (size_t)(trimmedWidth(b, i) / 6);
+        size_t n = trimmedLen(b, i);
         int16_t gx = x + kPadX;
         const int16_t gy = (int16_t)(y + kPadTop + i * kLineH);
         if (i == 0 && m.command && n > 0) {   /* el check / la cruz, en color */
-            draw::glyphs(f, gx, gy, g, 1, m.failed ? theme::DANGER : theme::SEND);
+            gx += draw::glyphs(f, gx, gy, g, 1, m.failed ? theme::DANGER : theme::SEND);
             g++;
             n--;
-            gx += 6;
         }
         draw::glyphs(f, gx, gy, g, n, theme::TEXT);
     }
@@ -386,8 +387,8 @@ void ChatScreen::renderMessages(Frame& f) {
 
     if (scroll_ > 20) {   /* boton "ir al final" */
         const int16_t cx = W - 22, cy = (int16_t)(bottom - 18);
-        f.fillCircle(cx, cy + 1, 12, theme::SHADOW);
-        f.fillCircle(cx, cy, 12, theme::BUBBLE_IN);
+        draw::circle(f, cx, cy + 1, 12, theme::SHADOW);
+        draw::circle(f, cx, cy, 12, theme::BUBBLE_IN);
         draw::chevronDown(f, cx, cy, theme::META);
     }
 }
@@ -411,87 +412,46 @@ const char* estadoVoz(bool& vivo) {
 
 void ChatScreen::renderHeader(Frame& f, uint32_t now) {
     f.fillRect(0, 0, W, HEADER_H, theme::HEADER);
-    /* avatar: un robot sencillo */
-    f.fillCircle(18, 17, 13, theme::AVATAR);
-    f.drawFastVLine(18, 6, 4, theme::AVATAR_FG);
-    f.fillCircle(18, 6, 1, theme::AVATAR_FG);
-    f.fillRoundRect(10, 10, 17, 13, 3, theme::AVATAR_FG);
-    f.fillRect(13, 14, 4, 4, theme::AVATAR);
-    f.fillRect(20, 14, 4, 4, theme::AVATAR);
-    f.drawFastHLine(14, 20, 9, theme::AVATAR);
+    /* avatar: un robot sencillo, con el borde suavizado */
+    draw::circle(f, 18, 17, 13, theme::AVATAR);
+    {
+        pui::Lienzo L = draw::lienzo(f);
+        pui::linea(L, 18, 6.5f, 18, 10, theme::AVATAR_FG, 1.6f);
+        pui::circulo(L, 18, 5.5f, 1.8f, theme::AVATAR_FG);
+        pui::rectRedondeado(L, 10, 10, 17, 13, 4, theme::AVATAR_FG);
+        pui::circulo(L, 14.5f, 15.5f, 2.2f, theme::AVATAR);
+        pui::circulo(L, 21.5f, 15.5f, 2.2f, theme::AVATAR);
+        pui::linea(L, 15, 20, 22, 20, theme::AVATAR, 1.4f);
+    }
 
-    draw::text(f, 38, 3, "Jarvis", theme::HEADER_TEXT, 2);
+    draw::text(f, 38, 2, "Jarvis", theme::HEADER_TEXT, pui::Estilo::TITULO);
     bool vivo;
     draw::text(f, 38, 22, estadoVoz(vivo), theme::HEADER_SUB, 1, 205);   /* sin pisar el icono QR */
     /* microfono: lo mismo que "Hablar ahora" de la web */
     const uint16_t bg = !vivo ? theme::SEND : ((now / 300) % 2 ? theme::DANGER : rgb565(0xC0, 0x30, 0x40));
-    f.fillCircle(kMicCx, 17, 13, bg);
+    draw::circle(f, kMicCx, 17, 13, bg);
     draw::mic(f, kMicCx, 18, theme::HEADER_TEXT, bg);
 }
 
 void ChatScreen::renderInput(Frame& f, uint32_t now) {
     const int16_t y0 = chatBottom();
     f.fillRect(0, y0, W, INPUT_H, theme::INPUT_BAR);
-    f.fillRoundRect(kPillX, y0 + 4, kPillW, 24, 12, theme::INPUT_FIELD);
+    draw::roundRect(f, kPillX, y0 + 4, kPillW, 24, 12, theme::INPUT_FIELD);
 
-    const int16_t tx = kPillX + 11, ty = y0 + 12;
+    const int16_t tx = kPillX + 11, ty = y0 + 11;
     char g[kMaxInput + 1];
     const size_t n = text::toGlyphs(input_, g, sizeof g);
-    const size_t maxCols = (kPillW - 24) / 6;
-    const size_t start = n > maxCols ? n - maxCols : 0;
+    /* lo que no cabe se va por la izquierda: se ve siempre el final, donde se escribe */
+    size_t start = 0;
+    while (start < n && draw::glyphsWidth(g + start, n - start) > kPillW - 26) start++;
+    int16_t cursorX = tx;
     if (n == 0) draw::text(f, tx, ty, "Escribe una orden...", theme::PLACEHOLDER);
-    else draw::glyphs(f, tx, ty, g + start, n - start, theme::TEXT);
-    if (kbOpen_ && (now / kBlinkMs) % 2 == 0) f.fillRect(tx + (int16_t)((n - start) * 6), ty - 2, 2, 12, theme::CURSOR);
+    else cursorX = (int16_t)(tx + draw::glyphs(f, tx, ty, g + start, n - start, theme::TEXT));
+    if (kbOpen_ && (now / kBlinkMs) % 2 == 0) f.fillRect(cursorX + 1, ty - 1, 2, 12, theme::CURSOR);
 
     const int16_t cy = y0 + 16;
-    f.fillCircle(kSendCx, cy, 13, sendPressed_ ? theme::HEADER : theme::SEND);
+    draw::circle(f, kSendCx, cy, 13, sendPressed_ ? theme::HEADER : theme::SEND);
     draw::sendArrow(f, kSendCx + 1, cy, theme::HEADER_TEXT, sendPressed_ ? theme::HEADER : theme::SEND);
 }
 
-void ChatScreen::renderKeyboard(Frame& f) {
-    const int16_t top = kb_.origin();
-    f.fillRect(0, top, W, kb::kHeight, theme::KB_BG);
-    char label[8], g[8];
-    for (int i = 0; i < kb_.count(); i++) {
-        const kb::Key& k = kb_.key(i);
-        const bool special = k.action == kb::Action::SHIFT || k.action == kb::Action::BACKSPACE ||
-                             k.action == kb::Action::LAYER || k.action == kb::Action::HIDE;
-        uint16_t bg = special ? theme::KEY_SPECIAL : theme::KEY;
-        if (k.action == kb::Action::SEND) bg = theme::SEND;
-        if (i == pressed_) bg = theme::KEY_PRESSED;
-        f.drawFastHLine(k.x + 2, k.y + k.h, k.w - 4, theme::KEY_SHADOW);
-        f.fillRoundRect(k.x, k.y, k.w, k.h, 4, bg);
-        const int16_t cx = k.x + k.w / 2, cy = k.y + k.h / 2;
-        switch (k.action) {
-            case kb::Action::CHAR: {
-                kb_.labelFor(i, label, sizeof label);
-                const size_t n = text::toGlyphs(label, g, sizeof g);
-                draw::glyphs(f, (int16_t)(cx - n * 6 + 1), cy - 7, g, n, theme::KEY_TEXT, 2);
-                break;
-            }
-            case kb::Action::SHIFT:
-                draw::shiftArrow(f, cx, cy, theme::KEY_TEXT, kb_.shift() != kb::Shift::OFF,
-                                 kb_.shift() == kb::Shift::LOCK);
-                break;
-            case kb::Action::BACKSPACE: draw::backspace(f, cx, cy, theme::KEY_TEXT, bg); break;
-            case kb::Action::LAYER: draw::textCentered(f, cx, cy - 3, k.label, theme::KEY_TEXT); break;
-            case kb::Action::SPACE: draw::textCentered(f, cx, cy - 3, "espacio", theme::META); break;
-            case kb::Action::HIDE: draw::chevronDown(f, cx, cy, theme::KEY_TEXT); break;
-            case kb::Action::SEND: draw::sendArrow(f, cx + 1, cy, theme::HEADER_TEXT, bg); break;
-            default: break;
-        }
-    }
-    /* globo con la letra ampliada sobre la tecla pulsada (el dedo la tapa) */
-    if (pressed_ >= 0 && kb_.key(pressed_).action == kb::Action::CHAR) {
-        const kb::Key& k = kb_.key(pressed_);
-        int16_t px = k.x + k.w / 2 - 18;
-        if (px < 2) px = 2;
-        if (px > W - 38) px = W - 38;
-        const int16_t py = k.y - 44;
-        f.fillRoundRect(px, py, 36, 42, 6, theme::KEY);
-        f.drawRoundRect(px, py, 36, 42, 6, theme::KEY_SHADOW);
-        kb_.labelFor(pressed_, label, sizeof label);
-        const size_t n = text::toGlyphs(label, g, sizeof g);
-        draw::glyphs(f, (int16_t)(px + 18 - n * 9 + 1), py + 9, g, n, theme::KEY_TEXT, 3);
-    }
-}
+void ChatScreen::renderKeyboard(Frame& f) { draw::keyboard(f, kb_, pressed_); }

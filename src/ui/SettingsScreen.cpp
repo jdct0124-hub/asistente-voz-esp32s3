@@ -20,8 +20,9 @@
  * repiten si se mantienen pulsados. Las acciones peligrosas (borrar chat,
  * valores por defecto, reiniciar) piden un segundo toque.
  *
- * WiFi, token de wit.ai, MQTT y crear dispositivos siguen en la web: piden
- * escribir mucho y alli es mas comodo.
+ * v3.3: la red WiFi se elige aqui (Red WiFi -> WifiScreen). El token de
+ * wit.ai, MQTT y crear dispositivos siguen en la web: piden escribir mucho y
+ * alli es mas comodo.
  */
 
 namespace {
@@ -32,8 +33,9 @@ constexpr int16_t kMinusCx = 224, kPlusCx = 294, kValueCx = 259;
 constexpr int16_t kBottom = H - TAB_H;
 constexpr uint32_t kRepeatDelayMs = 450, kRepeatMs = 110, kArmMs = 3000, kInfoMs = 1000;
 
-enum class Kind : uint8_t { SECTION, STEPPER, TOGGLE, ACTION, INFO };
+enum class Kind : uint8_t { SECTION, STEPPER, TOGGLE, ACTION, INFO, LINK };
 enum class Id : uint8_t {
+    SEC_RED, WIFI,
     SEC_LLM, USE_LLM, CONF, TEMP, TOKENS, STATS,
     SEC_VOZ, WAKE_SENS, LISTEN, RECAL,
     SEC_CHAT, AUTOCAP, ECHO, TZ, CLEAR,
@@ -47,6 +49,8 @@ struct Row {
 };
 
 const Row kRows[] = {
+    {Id::SEC_RED, Kind::SECTION, "RED"},
+    {Id::WIFI, Kind::LINK, "Red WiFi"},
     {Id::SEC_LLM, Kind::SECTION, "JARVIS (MODELO EN LA PLACA)"},
     {Id::USE_LLM, Kind::TOGGLE, "Interpretar con el modelo"},
     {Id::CONF, Kind::STEPPER, "Confianza m\xC3\xADnima"},
@@ -249,6 +253,10 @@ void SettingsScreen::onTap(int16_t, int16_t y, uint32_t now) {
     const int row = rowAt(y);
     if (row < 0 || row != pressedRow_) return;
     const Kind k = kRows[row].kind;
+    if (k == Kind::LINK) {
+        ui::go(ScreenId::WIFI);
+        return;
+    }
     if (k == Kind::TOGGLE || k == Kind::ACTION) action(row, now);
 }
 
@@ -284,29 +292,44 @@ void SettingsScreen::render(Frame& f, uint32_t) {
             const bool pressed = i == pressedRow_;
             switch (r.kind) {
                 case Kind::SECTION:
-                    draw::text(f, 12, y + 10, r.label, theme::SECTION);
+                    draw::text(f, 12, y + 9, r.label, theme::SECTION, pui::Estilo::PEQ_N);
                     break;
+                case Kind::LINK: {   /* Red WiFi: la red actual y una flecha */
+                    if (pressed) f.fillRect(0, y, W, h, theme::DIVIDER);
+                    const bool ok = Net::connected();
+                    draw::icon(f, ok ? pui::Icono::WIFI : pui::Icono::WIFI_OFF, 22, y + 15,
+                               ok ? theme::SEND : theme::DANGER, 16);
+                    draw::text(f, 38, y + 8, r.label, theme::TEXT, pui::Estilo::MEDIO);
+                    const String red = Net::ssid();
+                    snprintf(value, sizeof value, "%s", red.length() ? red.c_str() : "sin configurar");
+                    pui::Lienzo L = draw::lienzo(f);
+                    const int vw = pui::ancho(value, pui::Estilo::PEQ_N);
+                    const int vx = W - 30 - (vw > 150 ? 150 : vw);
+                    pui::texto(L, vx, y + 10, value, ok ? theme::VALUE : theme::META, pui::Estilo::PEQ_N, 150);
+                    draw::icon(f, pui::Icono::ADELANTE, W - 18, y + 15, theme::META, 16);
+                    break;
+                }
                 case Kind::STEPPER:
-                    draw::text(f, 12, y + 11, r.label, theme::TEXT, 1, 196);
+                    draw::text(f, 12, y + 8, r.label, theme::TEXT, pui::Estilo::MEDIO, 196);
                     draw::roundButton(f, kMinusCx, y + 15, '-', pressed && pressedDir_ < 0);
                     draw::roundButton(f, kPlusCx, y + 15, '+', pressed && pressedDir_ > 0);
                     stepperValue(r.id, value, sizeof value);
-                    draw::textCentered(f, kValueCx, y + 11, value, theme::VALUE);
+                    draw::textCentered(f, kValueCx, y + 10, value, theme::VALUE, pui::Estilo::PEQ_N);
                     break;
                 case Kind::TOGGLE:
-                    draw::text(f, 12, y + 11, r.label, theme::TEXT);
+                    draw::text(f, 12, y + 8, r.label, theme::TEXT, pui::Estilo::MEDIO, W - 70);
                     draw::toggle(f, W - 48, y + 6, toggleValue(r.id));
                     break;
                 case Kind::ACTION: {
                     if (pressed) f.fillRect(0, y, W, h, theme::DIVIDER);
                     const char* label = armedRow_ == i ? "\xC2\xBFSeguro? Toca otra vez" : r.label;
-                    draw::text(f, 12, y + 11, label, peligrosa(r.id) ? theme::DANGER : theme::TEXT);
+                    draw::text(f, 12, y + 8, label, peligrosa(r.id) ? theme::DANGER : theme::TEXT, pui::Estilo::MEDIO);
                     break;
                 }
                 case Kind::INFO:
-                    draw::text(f, 12, y + 11, r.label, theme::META);
+                    draw::text(f, 12, y + 10, r.label, theme::META);
                     infoValue(r.id, value, sizeof value);
-                    draw::text(f, (int16_t)(W - 12 - draw::textWidth(value)), y + 11, value, theme::VALUE);
+                    draw::text(f, (int16_t)(W - 12 - draw::textWidth(value)), y + 10, value, theme::VALUE);
                     break;
             }
             if (r.kind != Kind::SECTION) f.drawFastHLine(12, y + h - 1, W - 24, theme::DIVIDER);
@@ -315,7 +338,7 @@ void SettingsScreen::render(Frame& f, uint32_t) {
     }
 
     f.fillRect(0, 0, W, HEADER_H, theme::HEADER);
-    draw::text(f, 12, 3, "Ajustes", theme::HEADER_TEXT, 2);
-    draw::text(f, 12, 22, "WiFi, wit.ai y dispositivos: en la web", theme::HEADER_SUB);
+    draw::text(f, 12, 2, "Ajustes", theme::HEADER_TEXT, pui::Estilo::TITULO);
+    draw::text(f, 12, 21, "wit.ai y crear dispositivos: en la web", theme::HEADER_SUB);
     dirty_ = false;
 }

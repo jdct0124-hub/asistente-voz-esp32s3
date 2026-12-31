@@ -7,7 +7,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION        "4.0.0"
+#define FW_VERSION        "4.1.0"
 #define FW_NAME           "Asistente de Voz Smart Home"
 
 // --- Microfono INMP441 (I2S) -------------------------------------------------

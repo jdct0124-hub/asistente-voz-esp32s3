@@ -27,6 +27,8 @@ namespace Net {
   // Guarda credenciales y lanza una prueba en segundo plano (sin apagar el AP).
   void requestConnect(const String &ssid, const String &pass);
   WifiTest testState();
+  bool     busy();                      // hay un intento de conexion en marcha
+  String   ssid();                      // red actual (o la guardada si no hay conexion)
   String   testMessage();
   void     disconnect();                // olvida la red y abre el portal
 

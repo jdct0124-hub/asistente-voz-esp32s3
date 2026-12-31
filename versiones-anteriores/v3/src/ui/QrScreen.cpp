@@ -33,16 +33,13 @@ constexpr int16_t kBoxX = 8, kBoxY = HEADER_H + 4, kBoxMax = H - kBoxY - 4;   /*
 constexpr int     kQuiet = 2;                    /* margen blanco, en modulos */
 constexpr uint32_t kCheckMs = 1000;
 
-/* Varias lineas de hasta `cols` caracteres: corta por palabras (si una no
- * cabe, la parte) y nunca dentro de un caracter UTF-8. Devuelve la y siguiente. */
+/* Varias lineas de hasta `cols` x 6 px (letra proporcional desde v3.3): corta
+ * por palabras (si una no cabe, la parte) y nunca dentro de un caracter UTF-8.
+ * Devuelve la y siguiente. */
 int16_t wrapped(Frame& f, int16_t x, int16_t y, const char* s, uint16_t color, int cols, int maxLines) {
     for (int line = 0; *s && line < maxLines; line++) {
-        size_t n = strlen(s), cut = 0, chars = 0;
-        while (cut < n && chars < (size_t)cols) {
-            cut++;
-            while (cut < n && ((uint8_t)s[cut] & 0xC0) == 0x80) cut++;
-            chars++;
-        }
+        size_t n = strlen(s), cut = (size_t)pui::cabe(s, cols * 6, pui::Estilo::PEQ);
+        if (cut == 0 && n) { const char* q = s; pui::siguiente(q); cut = (size_t)(q - s); }
         if (cut < n && s[cut] != ' ') {
             size_t sp = cut;
             while (sp > 0 && s[sp] != ' ') sp--;

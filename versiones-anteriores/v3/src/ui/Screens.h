@@ -63,7 +63,7 @@ private:
 
 struct Device;
 
-/* ── EQUIPOS: lista de dispositivos y detalle de uno ── */
+/* ── EQUIPOS: tarjetas de los dispositivos y detalle de uno ── */
 class DevicesScreen : public Screen {
 public:
     void enter(uint32_t now) override;
@@ -71,6 +71,7 @@ public:
     void render(Frame& f, uint32_t now) override;
     void onDown(int16_t x, int16_t y, uint32_t now) override;
     void onMove(int16_t x, int16_t y, uint32_t now) override;
+    void onHold(uint32_t now) override;
     void onTap(int16_t x, int16_t y, uint32_t now) override;
     void onRelease() override;
     bool canDrag(int16_t x, int16_t y) const override;
@@ -79,17 +80,21 @@ public:
 
 private:
     Device* detailDevice() const;
-    int     rowAt(int16_t y) const;
+    int     rowAt(int16_t x, int16_t y) const;
     void    renderHeader(Frame& f, const char* title, const char* sub, bool back);
+    void    renderTile(Frame& f, const Device& d, int16_t x, int16_t y, bool pressed);
     void    renderList(Frame& f);
     void    renderDetail(Frame& f, Device& d);
 
     int      detail_ = -1;           /* id del dispositivo abierto, -1 = lista */
-    int      pressed_ = -1;
+    int      pressed_ = -1;          /* tarjeta bajo el dedo */
     bool     sliding_ = false;
     int      slideValue_ = -1;
     int32_t  scroll_ = 0;
     uint32_t hash_ = 0, lastPoll_ = 0;
+    uint32_t downAt_ = 0, lastLive_ = 0;
+    int16_t  downX_ = 0, downY_ = 0;
+    bool     longFired_ = false;     /* el mantener ya abrio el detalle */
     bool     dirty_ = true;
 };
 
@@ -139,6 +144,67 @@ private:
     int      armedRow_ = -1;         /* acciones que piden un segundo toque */
     uint32_t armedUntil_ = 0;
     uint32_t infoAt_ = 0;
+};
+
+/* ── RED WIFI: elegir red y escribir la contrasena (v3.3) ── */
+class WifiScreen : public Screen {
+public:
+    void enter(uint32_t now) override;
+    void leave() override;
+    void update(uint32_t now) override;
+    bool needsRender(uint32_t now) override;
+    void render(Frame& f, uint32_t now) override;
+    bool showTabs() const override { return phase_ != Phase::TYPING; }
+    void onDown(int16_t x, int16_t y, uint32_t now) override;
+    void onMove(int16_t x, int16_t y, uint32_t now) override;
+    void onHold(uint32_t now) override;
+    void onTap(int16_t x, int16_t y, uint32_t now) override;
+    void onRelease() override;
+    bool canDrag(int16_t x, int16_t y) const override;
+    void onDrag(int16_t dy) override;
+
+private:
+    enum class Phase : uint8_t { LIST, TYPING, TESTING };
+    static constexpr int kMaxNets = 16;
+    struct Net_ {
+        char    ssid[33];
+        uint8_t pct;
+        bool    secure, current;
+    };
+    void  startScan(uint32_t now);
+    void  pollScan(uint32_t now);
+    int   rowAt(int16_t y) const;
+    void  beginTyping(bool askName, const char* ssid);
+    char* field(size_t*& len, size_t& cap);
+    void  type(const char* utf8, uint32_t now);
+    void  erase();
+    void  submit(uint32_t now);
+    void  wipe();                    /* borra la clave escrita de la RAM */
+    void  renderHeader(Frame& f, const char* title, const char* sub, bool refresh);
+    void  spinner(Frame& f, int16_t cx, int16_t cy, int16_t r, uint32_t now, uint16_t color);
+    void  renderList(Frame& f, uint32_t now);
+    void  renderTyping(Frame& f, uint32_t now);
+    void  renderTesting(Frame& f, uint32_t now);
+
+    Phase    phase_ = Phase::LIST;
+    Net_     nets_[kMaxNets] = {};
+    int      count_ = 0;
+    bool     scanning_ = false;
+    uint8_t  scanTries_ = 0;
+    uint32_t scanAt_ = 0;
+    int32_t  scroll_ = 0;
+    int      pressed_ = -1;
+    kb::Layout kb_{SCREEN_H - kb::kHeight};
+    bool     askName_ = false, nameDone_ = false, show_ = false;
+    char     ssid_[33] = "";
+    char     name_[33] = "";
+    size_t   nameLen_ = 0;
+    char     pass_[64] = "";
+    size_t   passLen_ = 0;
+    uint32_t peekUntil_ = 0, repeatAt_ = 0, testAt_ = 0;
+    uint8_t  lastTest_ = 0;
+    uint32_t tick_ = 0;
+    bool     dirty_ = true;
 };
 
 /* ── CALIBRAR TACTIL: 5 cruces + ajuste afin + prueba ── */

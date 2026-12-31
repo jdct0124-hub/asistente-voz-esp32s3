@@ -44,6 +44,11 @@ struct Line {
  * parte. Devuelve el total de lineas (solo guarda las primeras maxLines). */
 int wrap(const char* glyphs, size_t n, int maxCols, Line* out, int maxLines);
 
+/* Lo mismo con letra proporcional: `width(glifo)` da su avance en pixeles y
+ * la linea no pasa de maxW px (salvo un unico caracter que ya no cabe). */
+using GlyphWidth = int (*)(uint8_t glyph);
+int wrapPx(const char* glyphs, size_t n, int maxW, GlyphWidth width, Line* out, int maxLines);
+
 }  // namespace text
 
 #endif  // CHAT_UTF8_TEXT_H

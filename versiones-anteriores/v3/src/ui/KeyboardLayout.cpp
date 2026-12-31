@@ -28,10 +28,16 @@ const Spec kLetters3[] = {{"123", Action::LAYER, 3}, CH(","), {" ", Action::SPAC
 const Spec kSymbols0[] = {CH("1"), CH("2"), CH("3"), CH("4"), CH("5"), CH("6"), CH("7"), CH("8"), CH("9"), CH("0")};
 const Spec kSymbols1[] = {CH("\xC3\xA1"), CH("\xC3\xA9"), CH("\xC3\xAD"), CH("\xC3\xB3"), CH("\xC3\xBA"),
                           CH("\xC3\xBC"), CH("\xC2\xBF"), CH("?"), CH("\xC2\xA1"), CH("!")};
-const Spec kSymbols2[] = {CH("-"), CH("/"), CH(":"), CH(";"), CH("("), CH(")"), CH("\""), CH("'"), CH("@"),
-                          {"", Action::BACKSPACE, 2}};
+const Spec kSymbols2[] = {{"#+=", Action::MORE, 3}, CH("-"), CH("/"), CH(":"), CH("("), CH(")"), CH("\""), CH("@"),
+                          {"", Action::BACKSPACE, 3}};
 const Spec kSymbols3[] = {{"ABC", Action::LAYER, 3}, CH(","), {" ", Action::SPACE, 8}, CH("."),
                           {"", Action::HIDE, 2}, {"", Action::SEND, 3}};
+
+const Spec kExtra0[] = {CH("#"), CH("$"), CH("%"), CH("&"), CH("*"), CH("_"), CH("+"), CH("="), CH("<"), CH(">")};
+const Spec kExtra1[] = {CH("["), CH("]"), CH("{"), CH("}"), CH("|"), CH("\\"), CH("~"), CH("^"), CH("`"),
+                        CH("â¬")};
+const Spec kExtra2[] = {{"123", Action::MORE, 3}, CH("."), CH(","), CH(";"), CH("'"), CH(":"), CH("?"), CH("!"),
+                        {"", Action::BACKSPACE, 3}};
 
 #undef CH
 
@@ -45,6 +51,7 @@ constexpr Row row(const Spec (&a)[N]) { return Row{a, (int)N}; }
 
 const Row kLetterRows[4] = {row(kLetters0), row(kLetters1), row(kLetters2), row(kLetters3)};
 const Row kSymbolRows[4] = {row(kSymbols0), row(kSymbols1), row(kSymbols2), row(kSymbols3)};
+const Row kExtraRows[4] = {row(kExtra0), row(kExtra1), row(kExtra2), row(kSymbols3)};
 
 }  // namespace
 
@@ -59,7 +66,7 @@ void Layout::setLayer(Layer l) {
 }
 
 void Layout::build() {
-    const Row* rows = layer_ == Layer::LETTERS ? kLetterRows : kSymbolRows;
+    const Row* rows = layer_ == Layer::LETTERS ? kLetterRows : layer_ == Layer::SYMBOLS ? kSymbolRows : kExtraRows;
     count_ = 0;
     for (int r = 0; r < 4; r++) {
         int half = 0;
@@ -112,6 +119,9 @@ Action Layout::press(int idx, char* out, size_t cap, uint32_t nowMs) {
             return k.action;
         case Action::LAYER:
             setLayer(layer_ == Layer::LETTERS ? Layer::SYMBOLS : Layer::LETTERS);
+            break;
+        case Action::MORE:
+            setLayer(layer_ == Layer::EXTRA ? Layer::SYMBOLS : Layer::EXTRA);
             break;
         default:
             break;

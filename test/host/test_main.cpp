@@ -206,6 +206,8 @@ static void testKeyboard() {
     CHECK_EQ(l.key(0).y, 10 + kb::kTopPad + 1);
 }
 
+#include "test_ui_v33.h"
+
 /* ── Ajustes ────────────────────────────────────────────────────────── */
 
 static void testSettings() {
@@ -381,6 +383,8 @@ int main(int argc, char** argv) {
     testWrap();
     testChatLog();
     testKeyboard();
+    testWrapPx();
+    testKeyboardExtra();
     testSettings();
     testHeaderValidation();
     testLlm(modelDir);

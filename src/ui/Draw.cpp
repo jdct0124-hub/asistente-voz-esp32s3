@@ -1,7 +1,5 @@
 #include "Draw.h"
 
-#include <Fonts/TomThumb.h>
-#include <math.h>
 #include <string.h>
 
 #include "../chat/Utf8Text.h"
@@ -9,201 +7,263 @@
 
 namespace draw {
 
-void glyphs(Frame& f, int16_t x, int16_t y, const char* g, size_t n, uint16_t color, uint8_t size) {
-    f.setFont(nullptr);
-    f.cp437(true);
-    const int16_t adv = 6 * size;
-    for (size_t i = 0; i < n; i++) {
-        if (g[i] != ' ') f.drawChar((int16_t)(x + i * adv), y, (unsigned char)g[i], color, color, size);
+using pui::Estilo;
+using pui::Icono;
+
+pui::Lienzo lienzo(Frame& f) { return pui::Lienzo(f.getBuffer(), f.width(), f.height()); }
+
+Estilo estiloDe(uint8_t size) {
+    return size >= 3 ? Estilo::ENORME : size == 2 ? Estilo::TITULO : Estilo::PEQ;   /* 2: titulos y botones */
+}
+
+namespace {
+
+/* text::toGlyph traduce UTF-8 a CP437 (la fuente clasica); aqui se vuelve al
+ * punto Unicode para la letra suavizada. 0xFB es el check del chat. */
+uint32_t unicodeDe(uint8_t g) {
+    switch (g) {
+        case 0xA0: return 0x00E1;   /* a tilde */
+        case 0x82: return 0x00E9;
+        case 0xA1: return 0x00ED;
+        case 0xA2: return 0x00F3;
+        case 0xA3: return 0x00FA;
+        case 0xA4: return 0x00F1;   /* n virgulilla */
+        case 0xA5: return 0x00D1;
+        case 0x81: return 0x00FC;
+        case 0x9A: return 0x00DC;
+        case 0x90: return 0x00C9;
+        case 0xA8: return 0x00BF;   /* abre pregunta */
+        case 0xAD: return 0x00A1;   /* abre exclamacion */
+        case 0xF8: return 0x00B0;   /* grado */
+        case 0x87: return 0x00E7;
+        case 0xFB: return 0x2713;   /* check */
+        case 0xFA: return 0x00B7;   /* punto medio */
+        default: return g < 0x80 ? g : '?';
     }
+}
+
+}  // namespace
+
+int16_t glyphs(Frame& f, int16_t x, int16_t y, const char* g, size_t n, uint16_t color, uint8_t size) {
+    pui::Lienzo L = lienzo(f);
+    const Estilo e = estiloDe(size);
+    int cx = x;
+    for (size_t i = 0; i < n; i++) cx += pui::caracter(L, cx, y, unicodeDe((uint8_t)g[i]), color, e);
+    return (int16_t)(cx - x);
+}
+
+int16_t glyphsWidth(const char* g, size_t n, uint8_t size) {
+    const Estilo e = estiloDe(size);
+    int w = 0;
+    for (size_t i = 0; i < n; i++) w += pui::anchoCp(unicodeDe((uint8_t)g[i]), e);
+    return (int16_t)w;
+}
+
+int glyphAdvance(uint8_t g) { return pui::anchoCp(unicodeDe(g), Estilo::PEQ); }
+
+int16_t text(Frame& f, int16_t x, int16_t y, const char* utf8, uint16_t color, Estilo e, int16_t maxW) {
+    pui::Lienzo L = lienzo(f);
+    return (int16_t)(pui::texto(L, x, y, utf8, color, e, maxW) - x);
 }
 
 int16_t text(Frame& f, int16_t x, int16_t y, const char* utf8, uint16_t color, uint8_t size, int16_t maxW) {
-    char g[96];
-    size_t n = text::toGlyphs(utf8, g, sizeof g);
-    if (maxW > 0 && (int16_t)(n * 6 * size) > maxW) n = (size_t)(maxW / (6 * size));
-    glyphs(f, x, y, g, n, color, size);
-    return (int16_t)(n * 6 * size);
+    return text(f, x, y, utf8, color, estiloDe(size), maxW);
 }
 
-int16_t textWidth(const char* utf8, uint8_t size) {
-    char g[96];
-    return (int16_t)(text::toGlyphs(utf8, g, sizeof g) * 6 * size);
+int16_t textWidth(const char* utf8, uint8_t size) { return (int16_t)pui::ancho(utf8, estiloDe(size)); }
+
+void textCentered(Frame& f, int16_t cx, int16_t y, const char* utf8, uint16_t color, Estilo e, int16_t maxW) {
+    pui::Lienzo L = lienzo(f);
+    pui::textoCentrado(L, cx, y, utf8, color, e, maxW);
 }
 
 void textCentered(Frame& f, int16_t cx, int16_t y, const char* utf8, uint16_t color, uint8_t size) {
-    text(f, (int16_t)(cx - textWidth(utf8, size) / 2), y, utf8, color, size);
+    textCentered(f, cx, y, utf8, color, estiloDe(size));
 }
 
-void tiny(Frame& f, int16_t x, int16_t baseline, const char* ascii, uint16_t color) {
-    f.setFont(&TomThumb);
-    f.setTextSize(1);
-    f.setTextWrap(false);
-    f.setTextColor(color);
-    f.setCursor(x, baseline);
-    f.print(ascii);
-    f.setFont(nullptr);
+void tiny(Frame& f, int16_t x, int16_t baseline, const char* utf8, uint16_t color) {
+    pui::Lienzo L = lienzo(f);
+    pui::texto(L, x, baseline - pui::base(Estilo::MINI), utf8, color, Estilo::MINI);
 }
 
-int16_t tinyWidth(const char* ascii) { return (int16_t)(strlen(ascii) * 4); }
+int16_t tinyWidth(const char* utf8) { return (int16_t)pui::ancho(utf8, Estilo::MINI); }
 
-void gear(Frame& f, int16_t cx, int16_t cy, uint16_t color, uint16_t bg) {
-    /* 8 dientes alrededor de un anillo */
-    static const int8_t teeth[8][2] = {{0, -8}, {6, -6}, {8, 0}, {6, 6}, {0, 8}, {-6, 6}, {-8, 0}, {-6, -6}};
-    for (const auto& t : teeth) f.fillRect(cx + t[0] - 1, cy + t[1] - 1, 3, 3, color);
-    f.fillCircle(cx, cy, 6, color);
-    f.fillCircle(cx, cy, 2, bg);
+void tinyCentered(Frame& f, int16_t cx, int16_t baseline, const char* utf8, uint16_t color) {
+    tiny(f, (int16_t)(cx - tinyWidth(utf8) / 2), baseline, utf8, color);
 }
 
-void sendArrow(Frame& f, int16_t cx, int16_t cy, uint16_t color, uint16_t bg) {
-    f.fillTriangle(cx - 6, cy - 7, cx - 6, cy + 7, cx + 7, cy, color);
-    f.fillTriangle(cx - 6, cy - 1, cx - 6, cy + 1, cx - 1, cy, bg);   /* muesca del avion de papel */
+/* ── Iconos ─────────────────────────────────────────────────────────── */
+
+void icon(Frame& f, Icono id, int16_t cx, int16_t cy, uint16_t color, int lado) {
+    pui::Lienzo L = lienzo(f);
+    pui::iconoCentrado(L, id, cx, cy, color, lado);
 }
 
-void backArrow(Frame& f, int16_t cx, int16_t cy, uint16_t color) {
-    f.fillRect(cx - 5, cy - 1, 12, 3, color);
-    for (int i = 0; i < 6; i++) {
-        f.fillRect(cx - 6 + i, cy - i - 1, 2, 2, color);
-        f.fillRect(cx - 6 + i, cy + i, 2, 2, color);
-    }
-}
+void gear(Frame& f, int16_t cx, int16_t cy, uint16_t color, uint16_t) { icon(f, Icono::AJUSTES, cx, cy, color, 16); }
+void sendArrow(Frame& f, int16_t cx, int16_t cy, uint16_t color, uint16_t) { icon(f, Icono::ENVIAR, cx, cy, color, 16); }
+void backArrow(Frame& f, int16_t cx, int16_t cy, uint16_t color) { icon(f, Icono::ATRAS, cx, cy, color, 24); }
+void chevronDown(Frame& f, int16_t cx, int16_t cy, uint16_t color) { icon(f, Icono::ABAJO, cx, cy, color, 16); }
+void backspace(Frame& f, int16_t cx, int16_t cy, uint16_t color, uint16_t) { icon(f, Icono::BORRAR, cx, cy, color, 24); }
+void qrIcon(Frame& f, int16_t cx, int16_t cy, uint16_t color) { icon(f, Icono::QR, cx, cy, color, 16); }
+void mic(Frame& f, int16_t cx, int16_t cy, uint16_t color, uint16_t) { icon(f, Icono::MIC, cx, cy, color, 16); }
 
 void shiftArrow(Frame& f, int16_t cx, int16_t cy, uint16_t color, bool filled, bool locked) {
-    const int16_t top = cy - 7;
-    if (filled) {
-        f.fillTriangle(cx, top, cx - 7, top + 7, cx + 7, top + 7, color);
-        f.fillRect(cx - 3, top + 7, 7, 5, color);
-    } else {
-        f.drawTriangle(cx, top, cx - 7, top + 7, cx + 7, top + 7, color);
-        f.drawRect(cx - 3, top + 7, 7, 5, color);
-        f.drawFastHLine(cx - 2, top + 7, 5, theme::KEY_SPECIAL);   /* une triangulo y tallo */
-    }
-    if (locked) f.fillRect(cx - 4, top + 14, 9, 2, color);
-}
-
-void backspace(Frame& f, int16_t cx, int16_t cy, uint16_t color, uint16_t bg) {
-    f.fillTriangle(cx - 10, cy, cx - 4, cy - 6, cx - 4, cy + 6, color);
-    f.fillRect(cx - 4, cy - 6, 14, 13, color);
-    for (int i = -3; i <= 3; i++) {   /* la X */
-        f.drawPixel(cx + 3 + i, cy + i, bg);
-        f.drawPixel(cx + 3 + i, cy - i, bg);
-        f.drawPixel(cx + 4 + i, cy + i, bg);
-        f.drawPixel(cx + 4 + i, cy - i, bg);
-    }
-}
-
-void chevronDown(Frame& f, int16_t cx, int16_t cy, uint16_t color) {
-    for (int i = 0; i < 6; i++) {
-        f.fillRect(cx - 6 + i, cy - 3 + i, 2, 2, color);
-        f.fillRect(cx + 5 - i, cy - 3 + i, 2, 2, color);
+    icon(f, locked ? Icono::MAYUS_FIJA : Icono::MAYUS, cx, cy, color, 16);
+    if (filled && !locked) {   /* una vez: relleno */
+        pui::Lienzo L = lienzo(f);
+        pui::icono(L, Icono::MAYUS_FIJA, cx - 8, cy - 8, color, 16, 160);
     }
 }
 
 void doubleTick(Frame& f, int16_t x, int16_t baseline, uint16_t color) {
+    pui::Lienzo L = lienzo(f);
     for (int k = 0; k < 2; k++) {
-        const int16_t ox = x + k * 4;
-        f.drawLine(ox, baseline - 2, ox + 2, baseline, color);
-        f.drawLine(ox + 2, baseline, ox + 6, baseline - 5, color);
+        const float ox = x + k * 4.0f;
+        pui::linea(L, ox, baseline - 2.5f, ox + 2, baseline - 0.5f, color, 1.2f);
+        pui::linea(L, ox + 2, baseline - 0.5f, ox + 6, baseline - 5.5f, color, 1.2f);
     }
 }
 
-void toggle(Frame& f, int16_t x, int16_t y, bool on) {
-    f.fillRoundRect(x, y + 3, 34, 12, 6, on ? theme::ROUND_HI : theme::SWITCH_OFF);
-    const int16_t kx = on ? x + 25 : x + 9;
-    f.fillCircle(kx, y + 9, 8, on ? theme::SEND : theme::PAGE);
-    if (!on) f.drawCircle(kx, y + 9, 8, theme::SWITCH_OFF);
+void tabIcon(Frame& f, int i, int16_t cx, int16_t cy, uint16_t color, uint16_t) {
+    static const Icono kTab[4] = {Icono::CHAT, Icono::EQUIPOS, Icono::ESTADO, Icono::AJUSTES};
+    icon(f, kTab[i >= 0 && i < 4 ? i : 3], cx, cy, color, 16);
 }
 
-void roundButton(Frame& f, int16_t cx, int16_t cy, char sign, bool pressed) {
-    f.fillCircle(cx, cy, 11, pressed ? theme::ROUND_HI : theme::ROUND_BTN);
-    f.fillRect(cx - 5, cy - 1, 11, 3, theme::VALUE);
-    if (sign == '+') f.fillRect(cx - 1, cy - 5, 3, 11, theme::VALUE);
-}
-
-void tinyCentered(Frame& f, int16_t cx, int16_t baseline, const char* ascii, uint16_t color) {
-    tiny(f, (int16_t)(cx - tinyWidth(ascii) / 2), baseline, ascii, color);
-}
-
-void mic(Frame& f, int16_t cx, int16_t cy, uint16_t color, uint16_t bg) {
-    f.fillRoundRect(cx - 3, cy - 8, 7, 11, 3, color);
-    f.drawCircle(cx, cy - 1, 6, color);
-    f.fillRect(cx - 6, cy - 8, 13, 7, bg);   /* deja solo la U de abajo */
-    f.fillRoundRect(cx - 3, cy - 8, 7, 11, 3, color);
-    f.drawFastVLine(cx, cy + 5, 3, color);
-    f.drawFastHLine(cx - 3, cy + 8, 7, color);
-}
-
-void tabIcon(Frame& f, int i, int16_t cx, int16_t cy, uint16_t color, uint16_t bg) {
-    switch (i) {
-        case 0:   /* globo de chat */
-            f.drawRoundRect(cx - 7, cy - 5, 15, 10, 3, color);
-            f.fillTriangle(cx - 4, cy + 4, cx - 4, cy + 7, cx - 1, cy + 4, color);
-            break;
-        case 1:   /* bombilla */
-            f.drawCircle(cx, cy - 2, 4, color);
-            f.drawFastHLine(cx - 2, cy + 3, 5, color);
-            f.drawFastHLine(cx - 2, cy + 5, 5, color);
-            break;
-        case 2:   /* barras */
-            f.fillRect(cx - 6, cy + 1, 3, 4, color);
-            f.fillRect(cx - 1, cy - 2, 3, 7, color);
-            f.fillRect(cx + 4, cy - 5, 3, 10, color);
-            break;
-        default:
-            gear(f, cx, cy, color, bg);
+Icono deviceIconId(uint8_t type) {
+    switch (type) {
+        case 0: return Icono::LED;
+        case 1: return Icono::BOMBILLA;
+        case 2: return Icono::RGB;
+        case 3: return Icono::TIRA;
+        case 4: return Icono::VENTILADOR;
+        case 5: return Icono::PERSIANA;
+        default: return Icono::ENCHUFE;
     }
 }
 
 void deviceIcon(Frame& f, uint8_t type, int16_t cx, int16_t cy, uint16_t color, uint16_t bg) {
-    f.fillCircle(cx, cy, 13, bg);
-    switch (type) {
-        case 4:   /* motor: helice */
-            for (int k = 0; k < 3; k++) {
-                const float a = k * 2.0944f;
-                f.fillCircle(cx + (int16_t)(5 * cosf(a)), cy + (int16_t)(5 * sinf(a)), 3, color);
-            }
-            f.fillCircle(cx, cy, 2, bg);
-            break;
-        case 5:   /* cortina */
-            f.drawFastHLine(cx - 7, cy - 6, 15, color);
-            for (int k = -5; k <= 5; k += 3) f.drawFastVLine(cx + k, cy - 5, 11, color);
-            break;
-        case 2:
-        case 3:   /* rgb / tira: tres puntos de color */
-            f.fillCircle(cx - 5, cy + 2, 3, rgb565(255, 60, 60));
-            f.fillCircle(cx, cy - 4, 3, rgb565(60, 200, 90));
-            f.fillCircle(cx + 5, cy + 2, 3, rgb565(70, 120, 255));
-            break;
-        case 6:   /* otro: enchufe */
-            f.drawRoundRect(cx - 6, cy - 6, 13, 13, 3, color);
-            f.fillRect(cx - 3, cy - 2, 2, 4, color);
-            f.fillRect(cx + 2, cy - 2, 2, 4, color);
-            break;
-        default:  /* luz */
-            f.fillCircle(cx, cy - 2, 5, color);
-            f.fillRect(cx - 2, cy + 3, 5, 4, color);
+    circle(f, cx, cy, 13, bg);
+    icon(f, deviceIconId(type), cx, cy, color, 16);
+}
+
+/* ── Controles ──────────────────────────────────────────────────────── */
+
+void roundRect(Frame& f, int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, uint16_t color) {
+    pui::Lienzo L = lienzo(f);
+    pui::rectRedondeado(L, x, y, w, h, r, color);
+}
+
+void circle(Frame& f, int16_t cx, int16_t cy, int16_t r, uint16_t color) {
+    pui::Lienzo L = lienzo(f);
+    pui::circulo(L, cx, cy, r, color);
+}
+
+void card(Frame& f, int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, uint16_t color, bool shadow) {
+    pui::Lienzo L = lienzo(f);
+    if (shadow) {   /* sombra difusa: dos capas desplazadas hacia abajo */
+        pui::rectRedondeado(L, x, y + 2, w, h, r, theme::CARD_SHADOW, 70);
+        pui::rectRedondeado(L, x, y + 1, w, h, r, theme::CARD_SHADOW, 110);
     }
+    pui::rectRedondeado(L, x, y, w, h, r, color);
+}
+
+void toggle(Frame& f, int16_t x, int16_t y, bool on) {
+    pui::Lienzo L = lienzo(f);
+    pui::rectRedondeado(L, x, y + 2, 34, 14, 7, on ? theme::SEND : theme::SWITCH_OFF);
+    const float kx = on ? x + 25.0f : x + 9.0f;
+    pui::circulo(L, kx, y + 10.0f, 7.5f, theme::CARD_SHADOW, 90);   /* sombra del pomo */
+    pui::circulo(L, kx, y + 9.0f, 7.0f, theme::PAGE);
+}
+
+void roundButton(Frame& f, int16_t cx, int16_t cy, char sign, bool pressed) {
+    pui::Lienzo L = lienzo(f);
+    pui::circulo(L, cx, cy, 11, pressed ? theme::ROUND_HI : theme::ROUND_BTN);
+    pui::linea(L, cx - 4.5f, cy, cx + 4.5f, cy, theme::VALUE, 2.0f);
+    if (sign == '+') pui::linea(L, cx, cy - 4.5f, cx, cy + 4.5f, theme::VALUE, 2.0f);
 }
 
 void slider(Frame& f, int16_t x, int16_t y, int16_t w, int pct, bool active) {
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
+    pui::Lienzo L = lienzo(f);
     const int16_t fill = (int16_t)((w - 16) * pct / 100);
-    f.fillRoundRect(x, y + 7, w, 6, 3, theme::SWITCH_OFF);
-    f.fillRoundRect(x, y + 7, fill + 8, 6, 3, theme::SEND);
-    f.fillCircle(x + 8 + fill, y + 10, active ? 9 : 8, theme::SEND);
-    f.fillCircle(x + 8 + fill, y + 10, 4, theme::PAGE);
+    pui::rectRedondeado(L, x, y + 7, w, 6, 3, theme::SWITCH_OFF);
+    pui::rectRedondeado(L, x, y + 7, fill + 8, 6, 3, theme::SEND);
+    const float kx = x + 8.0f + fill;
+    if (active) pui::circulo(L, kx, y + 10.0f, 13.0f, theme::SEND, 50);   /* halo al arrastrar */
+    pui::circulo(L, kx, y + 11.0f, 8.5f, theme::CARD_SHADOW, 90);
+    pui::circulo(L, kx, y + 10.0f, 8.0f, theme::PAGE);
+    pui::anillo(L, kx, y + 10.0f, 8.0f, 2.0f, theme::SEND);
 }
 
-void qrIcon(Frame& f, int16_t cx, int16_t cy, uint16_t color) {
-    const int16_t x = cx - 7, y = cy - 7;
-    static const int8_t corners[3][2] = {{0, 0}, {10, 0}, {0, 10}};
-    for (const auto& c : corners) {
-        f.drawRect(x + c[0], y + c[1], 5, 5, color);
-        f.drawPixel(x + c[0] + 2, y + c[1] + 2, color);
+void pill(Frame& f, int16_t x, int16_t y, int16_t w, int16_t h, const char* label, uint16_t bg, uint16_t fg,
+          int iconId) {
+    roundRect(f, x, y, w, h, h / 2, bg);
+    const int tw = pui::ancho(label, Estilo::PEQ_N) + (iconId >= 0 ? 20 : 0);
+    int tx = x + (w - tw) / 2;
+    if (iconId >= 0) {
+        icon(f, (Icono)iconId, (int16_t)(tx + 8), (int16_t)(y + h / 2), fg, 16);
+        tx += 20;
     }
-    static const int8_t dots[][3] = {{7, 1, 2}, {7, 6, 2}, {1, 7, 2}, {10, 7, 2}, {7, 10, 2}, {11, 11, 4}};
-    for (const auto& d : dots) f.fillRect(x + d[0], y + d[1], d[2], d[2], color);
+    text(f, (int16_t)tx, (int16_t)(y + (h - 10) / 2), label, fg, Estilo::PEQ_N);
+}
+
+void signalBars(Frame& f, int16_t x, int16_t y, int pct, uint16_t on, uint16_t off) {
+    const int llenas = pct >= 75 ? 4 : pct >= 50 ? 3 : pct >= 25 ? 2 : pct > 0 ? 1 : 0;
+    pui::Lienzo L = lienzo(f);
+    for (int i = 0; i < 4; i++) {
+        const int h = 3 + i * 3;
+        pui::rectRedondeado(L, x + i * 4, y + 12 - h, 3, h, 1, i < llenas ? on : off);
+    }
+}
+
+/* ── Teclado ───────────────────────────────────────────────────────── */
+
+void keyboard(Frame& f, kb::Layout& k, int pressed, bool sendEnabled) {
+    const int16_t top = k.origin();
+    f.fillRect(0, top, f.width(), kb::kHeight, theme::KB_BG);
+    char label[8];
+    pui::Lienzo L = lienzo(f);
+    for (int i = 0; i < k.count(); i++) {
+        const kb::Key& key = k.key(i);
+        const bool special = key.action == kb::Action::SHIFT || key.action == kb::Action::BACKSPACE ||
+                             key.action == kb::Action::LAYER || key.action == kb::Action::HIDE ||
+                             key.action == kb::Action::MORE;
+        uint16_t bg = special ? theme::KEY_SPECIAL : theme::KEY;
+        if (key.action == kb::Action::SEND) bg = sendEnabled ? theme::SEND : theme::SWITCH_OFF;
+        if (i == pressed) bg = theme::KEY_PRESSED;
+        pui::rectRedondeado(L, key.x, key.y + 1, key.w, key.h, 5, theme::KEY_SHADOW);
+        pui::rectRedondeado(L, key.x, key.y, key.w, key.h, 5, bg);
+        const int16_t cx = key.x + key.w / 2, cy = key.y + key.h / 2;
+        switch (key.action) {
+            case kb::Action::CHAR:
+                k.labelFor(i, label, sizeof label);
+                pui::textoCentrado(L, cx, cy - 9, label, theme::KEY_TEXT, Estilo::GRANDE);
+                break;
+            case kb::Action::SHIFT:
+                shiftArrow(f, cx, cy, theme::KEY_TEXT, k.shift() != kb::Shift::OFF, k.shift() == kb::Shift::LOCK);
+                break;
+            case kb::Action::BACKSPACE: icon(f, Icono::BORRAR, cx, cy, theme::KEY_TEXT, 16); break;
+            case kb::Action::LAYER:
+            case kb::Action::MORE: pui::textoCentrado(L, cx, cy - 5, key.label, theme::KEY_TEXT, Estilo::PEQ_N); break;
+            case kb::Action::SPACE: pui::textoCentrado(L, cx, cy - 5, "espacio", theme::META, Estilo::PEQ); break;
+            case kb::Action::HIDE: icon(f, Icono::ABAJO, cx, cy, theme::KEY_TEXT, 16); break;
+            case kb::Action::SEND: icon(f, Icono::ENVIAR, cx + 1, cy, theme::HEADER_TEXT, 16); break;
+            default: break;
+        }
+    }
+    /* globo con la letra ampliada sobre la tecla pulsada (el dedo la tapa) */
+    if (pressed >= 0 && pressed < k.count() && k.key(pressed).action == kb::Action::CHAR) {
+        const kb::Key& key = k.key(pressed);
+        int16_t px = key.x + key.w / 2 - 19;
+        if (px < 2) px = 2;
+        if (px > f.width() - 40) px = (int16_t)(f.width() - 40);
+        const int16_t py = key.y - 46;
+        pui::rectRedondeado(L, px, py + 2, 38, 44, 8, theme::CARD_SHADOW, 120);
+        pui::rectRedondeado(L, px, py, 38, 44, 8, theme::KEY);
+        k.labelFor(pressed, label, sizeof label);
+        pui::textoCentrado(L, px + 19, py + 9, label, theme::KEY_TEXT, Estilo::ENORME);
+    }
 }
 
 }  // namespace draw

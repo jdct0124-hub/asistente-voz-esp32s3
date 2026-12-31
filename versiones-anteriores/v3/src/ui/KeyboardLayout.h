@@ -5,8 +5,13 @@
  *
  *   LETRAS   q w e r t y u i o p      SIMBOLOS  1 2 3 4 5 6 7 8 9 0
  *            a s d f g h j k l n~               a' e' i' o' u' u: ? ? ! !
- *           [^] z x c v b n m [<x]               - / : ; ( ) " ' @ [<x]
+ *           [^] z x c v b n m [<x]            [#+=] - / : ( ) " @ [<x]
  *          [123] , [espacio] . [v] [>]         [ABC] , [espacio] . [v] [>]
+ *
+ *   #+=      # $ % & * _ + = < >      (v3.3: los simbolos que faltaban
+ *            [ ] { } | \ ~ ^ ` €       para escribir contrasenas WiFi)
+ *           [123] . , ; ' : ? ! [<x]
+ *          [ABC] , [espacio] . [v] [>]
  *
  * [^] mayuscula: un toque = la siguiente letra; doble toque = bloqueo.
  * [v] oculta el teclado, [>] envia el mensaje.
@@ -21,8 +26,8 @@
 
 namespace kb {
 
-enum class Action : uint8_t { NONE, CHAR, SHIFT, BACKSPACE, LAYER, SPACE, SEND, HIDE };
-enum class Layer : uint8_t { LETTERS, SYMBOLS };
+enum class Action : uint8_t { NONE, CHAR, SHIFT, BACKSPACE, LAYER, SPACE, SEND, HIDE, MORE };
+enum class Layer : uint8_t { LETTERS, SYMBOLS, EXTRA };
 enum class Shift : uint8_t { OFF, ONCE, LOCK };
 
 struct Key {

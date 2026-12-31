@@ -51,6 +51,12 @@ constexpr uint16_t SWITCH_OFF  = rgb565(0xC5, 0xCD, 0xD2);
 constexpr uint16_t DANGER      = rgb565(0xEA, 0x00, 0x38);
 constexpr uint16_t ROUND_BTN   = rgb565(0xE9, 0xED, 0xEF);
 constexpr uint16_t ROUND_HI    = rgb565(0xB6, 0xE8, 0xDA);
+/* v3.3: tarjetas y cuadricula de Equipos */
+constexpr uint16_t SURFACE     = rgb565(0xF0, 0xF2, 0xF5);   /* fondo bajo las tarjetas */
+constexpr uint16_t CARD_SHADOW = rgb565(0x9A, 0xA6, 0xB0);   /* se pinta con alfa */
+constexpr uint16_t TILE_ON     = rgb565(0xE1, 0xF6, 0xEF);   /* tarjeta de un equipo encendido */
+constexpr uint16_t ICON_OFF    = rgb565(0x8A, 0x99, 0xA3);
+constexpr uint16_t WARN        = rgb565(0xE0, 0x8A, 0x00);
 /* QR: negro sobre blanco puro, el maximo contraste para la camara */
 constexpr uint16_t QR_DARK     = rgb565(0x00, 0x00, 0x00);
 constexpr uint16_t QR_LIGHT    = rgb565(0xFF, 0xFF, 0xFF);

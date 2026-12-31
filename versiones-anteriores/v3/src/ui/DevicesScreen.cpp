@@ -9,42 +9,53 @@
 #include "Screens.h"
 
 /*
- * EQUIPOS: lo mismo que la pestana "Dispositivos" de la web.
+ * EQUIPOS (v3.3): lo mismo que la pestana "Dispositivos" de la web, como
+ * cuadricula de tarjetas.
  *
- *   Lista:   (icono) Nombre                [interruptor]
- *                    Encendido · 40%
- *   Detalle: interruptor grande, deslizador (brillo / velocidad / posicion),
- *            colores (RGB y tiras), Invertir y Parar (motores y cortinas).
+ *   ┌──────────────────────────────────────┐
+ *   │ Equipos               2 de 3 activos │
+ *   │ ┌────────────────┐ ┌────────────────┐│  toque en la tarjeta = encender /
+ *   │ │ (o)          › │ │ (o)            ││  apagar; toque en › o mantener
+ *   │ │ Lampara        │ │ Ventilador     ││  pulsado = detalle
+ *   │ │ Encendida · 40%│ │ Apagado        ││
+ *   │ │ ▬▬▬▬▬▬──────── │ │                ││  barra = brillo / velocidad / posicion
+ *   │ └────────────────┘ └────────────────┘│
+ *   └──────────────────────────────────────┘
+ *
+ *   Detalle: boton de encendido grande a la izquierda; a la derecha el
+ *   deslizador (se aplica en vivo), los colores (circulos de 26 px, 2 filas
+ *   de 6) y, en motores y cortinas, Sentido y Parar.
  *
  * Los cambios van por Devices::set*, igual que POST /api/devices/{id}/state:
- * se aplican al GPIO, se guardan solos (devices.json) y se publican por MQTT.
- * Crear o mover dispositivos (elegir pines) sigue haciendose en la web.
+ * se aplican al GPIO, se guardan solos (devices.json, con retardo) y se
+ * publican por MQTT al soltar. Crear o mover dispositivos sigue en la web.
  */
 
 namespace {
 
 constexpr int16_t W = SCREEN_W, H = SCREEN_H;
-constexpr int16_t kRowH = 44;
-constexpr int16_t kListTop = HEADER_H;
-constexpr int16_t kListBottom = H - TAB_H;
+constexpr int16_t kTop = HEADER_H, kBottom = H - TAB_H;
+constexpr int16_t kGap = 8;
+constexpr int16_t kTileW = (W - 3 * kGap) / 2;   /* 148 */
+constexpr int16_t kTileH = 78;
+constexpr int16_t kDetailZone = 40;              /* esquina de arriba a la derecha: abre el detalle */
+constexpr uint32_t kLongPressMs = 550, kLiveMs = 120;
+
+/* detalle */
+constexpr int16_t kPowerCx = 52, kPowerCy = kTop + 62, kPowerR = 30;
+constexpr int16_t kRightX = 108, kRightW = W - kRightX - 12;
+constexpr int16_t kSliderY = kTop + 26;
+constexpr int16_t kSwatchY = kTop + 80, kSwatchStep = 34, kSwatchR = 13;
+constexpr int16_t kBtnY = kBottom - 40, kBtnH = 30;
 
 struct Swatch {
-    const char* nombre;
     uint8_t r, g, b;
 };
 /* los mismos valores que colors.h */
-const Swatch kColores[] = {{"rojo", 255, 0, 0},       {"naranja", 255, 90, 0},     {"amarillo", 255, 200, 0},
-                           {"verde", 0, 255, 0},      {"cian", 0, 255, 255},       {"azul", 0, 0, 255},
-                           {"morado", 128, 0, 255},   {"rosa", 255, 105, 180},     {"magenta", 255, 0, 255},
-                           {"blanco calido", 255, 190, 120}, {"blanco frio", 200, 220, 255}, {"blanco", 255, 255, 255}};
+const Swatch kColores[] = {{255, 0, 0},   {255, 90, 0},  {255, 200, 0},   {0, 255, 0},     {0, 255, 255},   {0, 0, 255},
+                           {128, 0, 255}, {255, 105, 180}, {255, 0, 255}, {255, 190, 120}, {200, 220, 255}, {255, 255, 255}};
 constexpr int kNColores = sizeof kColores / sizeof kColores[0];
-
-/* detalle: zonas */
-constexpr int16_t kToggleY = HEADER_H + 8;
-constexpr int16_t kSliderY = HEADER_H + 44;
-constexpr int16_t kSliderX = 16, kSliderW = W - 32;
-constexpr int16_t kColorY = HEADER_H + 84;
-constexpr int16_t kBtnY = HEADER_H + 136;
+constexpr int kPorFila = 6;
 
 bool encendido(const Device& d) { return d.type == DT_CURTAIN ? d.position > 0 : d.on; }
 
@@ -65,10 +76,14 @@ int nivel(const Device& d) {
     }
 }
 
+/* tiene algo mas que encender y apagar: merece detalle */
+bool tieneDetalle(const Device& d) { return (d.caps & ~CAP_POWER) != 0; }
+
 void estadoTexto(const Device& d, char* out, size_t n) {
     if (d.type == DT_CURTAIN) {
         if (d.position == 0) snprintf(out, n, "Cerrada");
-        else snprintf(out, n, "Abierta %u%%", d.position);
+        else if (d.position >= 100) snprintf(out, n, "Abierta");
+        else snprintf(out, n, "Abierta \xC2\xB7 %u%%", d.position);
         return;
     }
     if (!d.on) { snprintf(out, n, "Apagado"); return; }
@@ -88,15 +103,27 @@ void alternar(Device& d) {
     publicar(d);
 }
 
-void boton(Frame& f, int16_t x, int16_t y, int16_t w, const char* txt, bool on) {
-    f.fillRoundRect(x, y, w, 28, 14, on ? theme::SEND : theme::ROUND_BTN);
-    draw::textCentered(f, x + w / 2, y + 10, txt, on ? theme::HEADER_TEXT : theme::TEXT);
+void aplicarNivel(Device& d, int v) {
+    switch (capNivel(d)) {
+        case CAP_BRIGHTNESS: Devices::setBrightness(d, v); break;
+        case CAP_SPEED: Devices::setSpeed(d, v); break;
+        case CAP_POSITION: Devices::setPosition(d, v); break;
+    }
 }
+
+uint16_t colorDe(const Device& d) { return rgb565(d.r, d.g, d.b); }
+
+/* un color muy claro (blanco, amarillo) necesita el icono oscuro encima */
+bool esClaro(const Device& d) { return (54 * d.r + 183 * d.g + 19 * d.b) / 256 > 170; }
+
+int16_t tileX(int i) { return (int16_t)(kGap + (i % 2) * (kTileW + kGap)); }
+int32_t tileY(int i, int32_t scroll) { return kTop + kGap + (i / 2) * (kTileH + kGap) - scroll; }
 
 }  // namespace
 
 void DevicesScreen::enter(uint32_t) {
     detail_ = -1;
+    pressed_ = -1;
     dirty_ = true;
 }
 
@@ -124,38 +151,57 @@ Device* DevicesScreen::detailDevice() const {
     return nullptr;
 }
 
-int DevicesScreen::rowAt(int16_t y) const {
-    if (y < kListTop || y >= kListBottom) return -1;
-    const int i = (y - kListTop + scroll_) / kRowH;
-    return i < Devices::count() ? i : -1;
+int DevicesScreen::rowAt(int16_t x, int16_t y) const {
+    if (y < kTop || y >= kBottom) return -1;
+    for (int i = 0; i < Devices::count(); i++) {
+        const int32_t ty = tileY(i, scroll_);
+        const int16_t tx = tileX(i);
+        if (x >= tx && x < tx + kTileW && y >= ty && y < ty + kTileH) return i;
+    }
+    return -1;
 }
 
-void DevicesScreen::onDown(int16_t x, int16_t y, uint32_t) {
+void DevicesScreen::onDown(int16_t x, int16_t y, uint32_t now) {
+    downAt_ = now;
+    downX_ = x;
+    downY_ = y;
+    longFired_ = false;
     Device* d = detailDevice();
-    sliding_ = d && capNivel(*d) && y >= kSliderY - 6 && y < kSliderY + 26;
-    if (sliding_) onMove(x, y, 0);
-    pressed_ = d ? -1 : rowAt(y);
+    sliding_ = d && capNivel(*d) && x >= kRightX - 8 && y >= kSliderY - 4 && y < kSliderY + 28;
+    if (sliding_) onMove(x, y, now);
+    pressed_ = d ? -1 : rowAt(x, y);
     dirty_ = true;
 }
 
-void DevicesScreen::onMove(int16_t x, int16_t, uint32_t) {
+void DevicesScreen::onMove(int16_t x, int16_t, uint32_t now) {
     if (!sliding_) return;
-    int v = (x - kSliderX - 8) * 100 / (kSliderW - 16);
+    int v = (x - kRightX - 8) * 100 / (kRightW - 16);
     v = v < 0 ? 0 : (v > 100 ? 100 : v);
     if (v != slideValue_) {
         slideValue_ = v;
         dirty_ = true;
     }
+    /* en vivo: se ve la luz cambiar mientras se arrastra (el guardado ya va con retardo) */
+    Device* d = detailDevice();
+    if (d && slideValue_ >= 0 && now - lastLive_ >= kLiveMs) {
+        lastLive_ = now;
+        aplicarNivel(*d, slideValue_);
+    }
+}
+
+void DevicesScreen::onHold(uint32_t now) {
+    /* mantener pulsada una tarjeta abre su detalle */
+    if (detail_ >= 0 || pressed_ < 0 || longFired_ || now - downAt_ < kLongPressMs) return;
+    longFired_ = true;
+    detail_ = Devices::get(pressed_)->id;
+    pressed_ = -1;
+    dirty_ = true;
 }
 
 void DevicesScreen::onRelease() {
     Device* d = detailDevice();
     if (sliding_ && d && slideValue_ >= 0) {
-        switch (capNivel(*d)) {
-            case CAP_BRIGHTNESS: Devices::setBrightness(*d, slideValue_); break;
-            case CAP_SPEED: Devices::setSpeed(*d, slideValue_); break;
-            case CAP_POSITION: Devices::setPosition(*d, slideValue_); break;
-        }
+        aplicarNivel(*d, slideValue_);
         publicar(*d);
     }
     sliding_ = false;
@@ -166,50 +212,58 @@ void DevicesScreen::onRelease() {
 
 void DevicesScreen::onTap(int16_t x, int16_t y, uint32_t) {
     dirty_ = true;
+    if (longFired_) return;   /* ya abrio el detalle al mantener */
     Device* d = detailDevice();
     if (!d) {
-        if (y < HEADER_H) return;
-        const int i = rowAt(y);
+        const int i = rowAt(x, y);
         if (i < 0) return;
         Device& dv = *Devices::get(i);
-        if (x >= W - 60) alternar(dv);   /* el interruptor */
-        else detail_ = dv.id;
+        const int32_t ty = tileY(i, scroll_);
+        const bool esquina = x >= tileX(i) + kTileW - kDetailZone && y < ty + kDetailZone;
+        if (esquina && tieneDetalle(dv)) detail_ = dv.id;
+        else alternar(dv);
         return;
     }
     if (y < HEADER_H) {   /* flecha atras */
         if (x < 120) detail_ = -1;
         return;
     }
-    if (y >= kToggleY && y < kToggleY + 30) {
+    const int dx = x - kPowerCx, dy = y - kPowerCy;
+    if (dx * dx + dy * dy <= (kPowerR + 8) * (kPowerR + 8)) {
         alternar(*d);
         return;
     }
-    if ((d->caps & CAP_COLOR) && y >= kColorY && y < kColorY + 44) {
-        const int col = (x - 10) / 25, fila = (y - kColorY) / 22;
-        const int idx = fila * 12 + col;
-        if (col >= 0 && col < 12 && idx < kNColores) {
+    if ((d->caps & CAP_COLOR) && x >= kRightX - 4 && y >= kSwatchY - kSwatchStep / 2 &&
+        y < kSwatchY + kSwatchStep * 3 / 2) {
+        const int col = (x - kRightX + 4) / kSwatchStep, fila = (y - kSwatchY + kSwatchStep / 2) / kSwatchStep;
+        const int idx = fila * kPorFila + col;
+        if (col >= 0 && col < kPorFila && idx < kNColores) {
             Devices::setColor(*d, kColores[idx].r, kColores[idx].g, kColores[idx].b);
             if (!d->on) Devices::setPower(*d, true);
             publicar(*d);
         }
         return;
     }
-    if (y >= kBtnY && y < kBtnY + 28) {
-        if ((d->caps & CAP_DIRECTION) && x < W / 2) Devices::setDirection(*d, !d->dir);
+    if (y >= kBtnY && y < kBtnY + kBtnH && x >= kRightX) {
+        const bool conSentido = d->caps & CAP_DIRECTION;
+        const int16_t mitad = kRightX + kRightW / 2;
+        if (conSentido && x < mitad) Devices::setDirection(*d, !d->dir);
         else if (d->type == DT_MOTOR || d->type == DT_CURTAIN) Devices::stop(*d);
         publicar(*d);
     }
 }
 
-bool DevicesScreen::canDrag(int16_t, int16_t y) const { return detail_ < 0 && y >= kListTop && y < kListBottom; }
+bool DevicesScreen::canDrag(int16_t, int16_t y) const { return detail_ < 0 && y >= kTop && y < kBottom; }
 
 void DevicesScreen::onDrag(int16_t dy) {
     scroll_ -= dy;
-    const int32_t total = Devices::count() * kRowH, vista = kListBottom - kListTop;
+    const int32_t filas = (Devices::count() + 1) / 2;
+    const int32_t total = kGap + filas * (kTileH + kGap), vista = kBottom - kTop;
     const int32_t maxScroll = total > vista ? total - vista : 0;
     if (scroll_ > maxScroll) scroll_ = maxScroll;
     if (scroll_ < 0) scroll_ = 0;
     pressed_ = -1;
+    longFired_ = true;   /* arrastrar no cuenta como mantener */
     dirty_ = true;
 }
 
@@ -218,73 +272,113 @@ void DevicesScreen::renderHeader(Frame& f, const char* title, const char* sub, b
     int16_t x = 12;
     if (back) {
         draw::backArrow(f, 16, 17, theme::HEADER_TEXT);
-        x = 34;
+        x = 32;
     }
-    draw::text(f, x, sub ? 3 : 10, title, theme::HEADER_TEXT, 2, W - x - 40);   /* a la derecha, el QR */
-    if (sub) draw::text(f, x, 22, sub, theme::HEADER_SUB, 1, W - x - 40);
+    if (sub) {
+        draw::text(f, x, 2, title, theme::HEADER_TEXT, pui::Estilo::MEDIO_N, W - x - 44);
+        draw::text(f, x, 20, sub, theme::HEADER_SUB, pui::Estilo::PEQ, W - x - 44);
+    } else {
+        draw::text(f, x, 8, title, theme::HEADER_TEXT, pui::Estilo::TITULO, W - x - 44);
+    }
+}
+
+void DevicesScreen::renderTile(Frame& f, const Device& d, int16_t x, int16_t y, bool pressed) {
+    const bool on = encendido(d);
+    const bool rgb = (d.caps & CAP_COLOR) && d.on;
+    draw::card(f, x, y, kTileW, kTileH, 12, pressed ? theme::ROUND_BTN : (on ? theme::TILE_ON : theme::PAGE),
+               !pressed);
+    /* icono en su circulo: del color de la luz si es RGB */
+    const int16_t icx = x + 24, icy = y + 23;
+    const uint16_t fondo = rgb ? colorDe(d) : (on ? theme::SEND : theme::ROUND_BTN);
+    const uint16_t tinta = rgb && esClaro(d) ? theme::TEXT : (on ? theme::HEADER_TEXT : theme::ICON_OFF);
+    draw::circle(f, icx, icy, 15, fondo);
+    draw::icon(f, draw::deviceIconId(d.type), icx, icy, tinta, 16);
+    if (tieneDetalle(d)) draw::icon(f, pui::Icono::ADELANTE, x + kTileW - 16, y + 17, theme::META, 16);
+
+    draw::text(f, x + 12, y + 41, d.name, theme::TEXT, pui::Estilo::MEDIO_N, kTileW - 22);
+    char st[40];
+    estadoTexto(d, st, sizeof st);
+    draw::text(f, x + 12, y + 58, st, on ? theme::SECTION : theme::META, pui::Estilo::PEQ, kTileW - 22);
+
+    const int v = nivel(d);
+    if (on && v >= 0) {   /* barra fina del nivel al pie de la tarjeta */
+        const int16_t bx = x + 12, bw = kTileW - 24, by = y + kTileH - 8;
+        draw::roundRect(f, bx, by, bw, 3, 1, theme::SWITCH_OFF);
+        draw::roundRect(f, bx, by, (int16_t)(bw * v / 100 < 3 ? 3 : bw * v / 100), 3, 1, theme::SEND);
+    }
 }
 
 void DevicesScreen::renderList(Frame& f) {
-    f.fillRect(0, kListTop, W, kListBottom - kListTop, theme::PAGE);
-    char st[40];
+    f.fillRect(0, kTop, W, kBottom - kTop, theme::SURFACE);
     if (Devices::count() == 0) {
-        draw::textCentered(f, W / 2, 90, "No hay dispositivos", theme::TEXT, 2);
-        draw::textCentered(f, W / 2, 118, "Cr\xC3\xA9" "alos en la web: http://vozagente.local", theme::META);
+        draw::icon(f, pui::Icono::EQUIPOS, W / 2, 82, theme::ICON_OFF, 24);
+        draw::textCentered(f, W / 2, 104, "No hay dispositivos", theme::TEXT, pui::Estilo::MEDIO_N);
+        draw::textCentered(f, W / 2, 124, "Cr\xC3\xA9" "alos en la web: http://vozagente.local", theme::META, pui::Estilo::PEQ);
     }
     for (uint8_t i = 0; i < Devices::count(); i++) {
-        const int32_t y = kListTop + i * kRowH - scroll_;
-        if (y + kRowH <= kListTop || y >= kListBottom) continue;
-        const Device& d = *Devices::get(i);
-        const int16_t yy = (int16_t)y;
-        if (i == pressed_) f.fillRect(0, yy, W, kRowH, theme::DIVIDER);
-        const bool on = encendido(d);
-        const uint16_t ic = (d.caps & CAP_COLOR) && d.on ? rgb565(d.r, d.g, d.b) : (on ? theme::SEND : theme::META);
-        draw::deviceIcon(f, d.type, 26, yy + kRowH / 2, ic, on ? theme::ROUND_HI : theme::ROUND_BTN);
-        draw::text(f, 48, yy + 10, d.name, theme::TEXT, 1, W - 120);
-        estadoTexto(d, st, sizeof st);
-        draw::text(f, 48, yy + 24, st, on ? theme::SEND : theme::META, 1, W - 120);
-        draw::toggle(f, W - 50, yy + 13, on);
-        f.drawFastHLine(48, yy + kRowH - 1, W - 60, theme::DIVIDER);
+        const int32_t y = tileY(i, scroll_);
+        if (y + kTileH + 3 <= kTop || y >= kBottom) continue;
+        renderTile(f, *Devices::get(i), tileX(i), (int16_t)y, i == pressed_);
     }
     int on = 0;
     for (uint8_t i = 0; i < Devices::count(); i++) on += encendido(*Devices::get(i));
+    renderHeader(f, "Equipos", nullptr, false);
     char sub[48];
-    if (avisos::count()) snprintf(sub, sizeof sub, "%d activos de %u \xC2\xB7 \xC2\xA1mira Estado!", on, Devices::count());
-    else snprintf(sub, sizeof sub, "%d activos de %u", on, Devices::count());
-    renderHeader(f, "Equipos", sub, false);
+    if (avisos::count()) snprintf(sub, sizeof sub, "\xC2\xA1mira Estado!");
+    else snprintf(sub, sizeof sub, "%d de %u activos", on, Devices::count());
+    pui::Lienzo L = draw::lienzo(f);
+    pui::textoDerecha(L, W - 42, 12, sub, avisos::count() ? theme::CHIP : theme::HEADER_SUB, pui::Estilo::PEQ);
 }
 
 void DevicesScreen::renderDetail(Frame& f, Device& d) {
-    f.fillRect(0, HEADER_H, W, H - HEADER_H - TAB_H, theme::PAGE);
+    f.fillRect(0, HEADER_H, W, H - HEADER_H - TAB_H, theme::SURFACE);
     char st[40];
     estadoTexto(d, st, sizeof st);
     renderHeader(f, d.name, st, true);
+    pui::Lienzo L = draw::lienzo(f);
 
+    /* boton de encendido grande */
     const bool on = encendido(d);
-    draw::text(f, 16, kToggleY + 11, d.type == DT_CURTAIN ? (on ? "Abierta" : "Cerrada") : (on ? "Encendido" : "Apagado"),
-               theme::TEXT, 1);
-    draw::toggle(f, W - 52, kToggleY + 6, on);
+    const uint16_t aro = (d.caps & CAP_COLOR) && d.on ? colorDe(d) : (on ? theme::SEND : theme::SWITCH_OFF);
+    pui::circulo(L, kPowerCx, kPowerCy + 2, kPowerR, theme::CARD_SHADOW, 90);
+    pui::circulo(L, kPowerCx, kPowerCy, kPowerR, on ? theme::SEND : theme::PAGE);
+    pui::anillo(L, kPowerCx, kPowerCy, kPowerR, 3, aro);
+    draw::icon(f, pui::Icono::POWER, kPowerCx, kPowerCy, on ? theme::HEADER_TEXT : theme::ICON_OFF, 24);
+    const char* etiqueta = d.type == DT_CURTAIN ? (on ? "Abierta" : "Cerrada") : (on ? "Encendido" : "Apagado");
+    pui::textoCentrado(L, kPowerCx, kPowerCy + kPowerR + 8, etiqueta, on ? theme::SECTION : theme::META, pui::Estilo::PEQ_N);
+    pui::textoCentrado(L, kPowerCx, kPowerCy + kPowerR + 22, "toca para cambiar", theme::META, pui::Estilo::MINI);
 
     if (const uint8_t cap = capNivel(d)) {
         const int v = slideValue_ >= 0 ? slideValue_ : nivel(d);
         const char* que = cap == CAP_BRIGHTNESS ? "Brillo" : cap == CAP_SPEED ? "Velocidad" : "Posici\xC3\xB3n";
-        char t[24];
-        snprintf(t, sizeof t, "%s %d%%", que, v);
-        draw::text(f, 16, kSliderY - 10, t, theme::META);
-        draw::slider(f, kSliderX, kSliderY, kSliderW, v, sliding_);
+        pui::texto(L, kRightX, kSliderY - 14, que, theme::TEXT, pui::Estilo::PEQ_N);
+        char t[8];
+        snprintf(t, sizeof t, "%d%%", v);
+        pui::textoDerecha(L, kRightX + kRightW, kSliderY - 14, t, theme::SECTION, pui::Estilo::PEQ_N);
+        draw::slider(f, kRightX, kSliderY, kRightW, v, sliding_);
     }
     if (d.caps & CAP_COLOR) {
+        pui::texto(L, kRightX, kSwatchY - 34, "Color", theme::TEXT, pui::Estilo::PEQ_N);
         for (int i = 0; i < kNColores; i++) {
-            const int16_t cx = 10 + (i % 12) * 25 + 12, cy = kColorY + (i / 12) * 22 + 11;
+            const int16_t cx = kRightX + kSwatchR + 2 + (i % kPorFila) * kSwatchStep;
+            const int16_t cy = kSwatchY + (i / kPorFila) * kSwatchStep;
             const bool sel = d.r == kColores[i].r && d.g == kColores[i].g && d.b == kColores[i].b;
-            if (sel) f.fillCircle(cx, cy, 11, theme::SEND);
-            f.fillCircle(cx, cy, 9, rgb565(kColores[i].r, kColores[i].g, kColores[i].b));
-            f.drawCircle(cx, cy, 9, theme::SWITCH_OFF);
+            if (sel) pui::anillo(L, cx, cy, kSwatchR + 4, 2.5f, theme::SEND);
+            pui::circulo(L, cx, cy, kSwatchR, rgb565(kColores[i].r, kColores[i].g, kColores[i].b));
+            pui::anillo(L, cx, cy, kSwatchR, 1.0f, theme::SWITCH_OFF);
+            if (sel) draw::icon(f, pui::Icono::CHECK, cx, cy, kColores[i].g > 180 ? theme::TEXT : theme::HEADER_TEXT, 16);
         }
     }
     const bool motor = d.type == DT_MOTOR, cortina = d.type == DT_CURTAIN;
-    if (d.caps & CAP_DIRECTION) boton(f, 16, kBtnY, W / 2 - 24, d.dir ? "Reversa" : "Adelante", d.dir);
-    if (motor || cortina) boton(f, W / 2 + 8, kBtnY, W / 2 - 24, "Parar", false);
+    const int16_t mitad = kRightW / 2;
+    if (d.caps & CAP_DIRECTION)
+        draw::pill(f, kRightX, kBtnY, mitad - 4, kBtnH, d.dir ? "Reversa" : "Adelante", d.dir ? theme::SEND : theme::PAGE,
+                   d.dir ? theme::HEADER_TEXT : theme::TEXT, (int)pui::Icono::REFRESCAR);
+    if (motor || cortina) {
+        const int16_t bx = (d.caps & CAP_DIRECTION) ? (int16_t)(kRightX + mitad + 4) : kRightX;
+        const int16_t bw = (d.caps & CAP_DIRECTION) ? (int16_t)(mitad - 4) : kRightW;
+        draw::pill(f, bx, kBtnY, bw, kBtnH, "Parar", theme::PAGE, theme::DANGER, (int)pui::Icono::CERRAR);
+    }
 }
 
 void DevicesScreen::render(Frame& f, uint32_t) {

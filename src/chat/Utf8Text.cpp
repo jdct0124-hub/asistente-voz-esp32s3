@@ -92,8 +92,17 @@ size_t upperCase(const char* utf8, char* out, size_t cap) {
     return len;
 }
 
+namespace {
+int oneColumn(uint8_t) { return 1; }
+}  // namespace
+
 int wrap(const char* g, size_t n, int maxCols, Line* out, int maxLines) {
     if (maxCols < 1) maxCols = 1;
+    return wrapPx(g, n, maxCols, oneColumn, out, maxLines);
+}
+
+int wrapPx(const char* g, size_t n, int maxW, GlyphWidth width, Line* out, int maxLines) {
+    if (maxW < 1) maxW = 1;
     int count = 0;
     auto emit = [&](size_t start, size_t len) {
         if (count < maxLines) out[count] = Line{(uint16_t)start, (uint16_t)len};
@@ -103,11 +112,14 @@ int wrap(const char* g, size_t n, int maxCols, Line* out, int maxLines) {
     while (i < n) {
         const size_t start = i;
         size_t lastSpace = (size_t)-1;
-        int col = 0;
-        while (i < n && g[i] != '\n' && col < maxCols) {
+        int px = 0;
+        while (i < n && g[i] != '\n') {
+            const int w = width((uint8_t)g[i]);
+            if (px + w > maxW && i > start) break;   /* al menos un caracter por linea */
             if (g[i] == ' ') lastSpace = i;
+            px += w;
             i++;
-            col++;
+            if (px >= maxW) break;
         }
         if (i >= n || g[i] == '\n') {          /* cabe hasta el fin o el salto */
             emit(start, i - start);

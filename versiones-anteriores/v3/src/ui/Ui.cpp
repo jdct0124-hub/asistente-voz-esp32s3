@@ -21,6 +21,7 @@ StatusScreen   s_status;
 SettingsScreen s_settings;
 CalibScreen    s_calib;
 QrScreen       s_qr;
+WifiScreen     s_wifi;
 Screen*  s_screen = &s_chat;
 ScreenId s_id = ScreenId::CHAT;
 ScreenId s_return = ScreenId::CHAT;   /* adonde vuelve el QR */
@@ -42,6 +43,7 @@ Screen* screenFor(ScreenId id) {
         case ScreenId::SETTINGS: return &s_settings;
         case ScreenId::CALIB: return &s_calib;
         case ScreenId::QR: return &s_qr;
+        case ScreenId::WIFI: return &s_wifi;
         default: return &s_chat;
     }
 }
@@ -65,7 +67,7 @@ void drawTabs(Frame& f) {
     f.fillRect(0, y0, SCREEN_W, TAB_H, theme::PAGE);
     f.drawFastHLine(0, y0, SCREEN_W, theme::DIVIDER);
     for (int i = 0; i < 4; i++) {
-        const bool on = kTabs[i].id == s_id || (s_id == ScreenId::CALIB && kTabs[i].id == ScreenId::SETTINGS);
+        const bool on = kTabs[i].id == s_id || ((s_id == ScreenId::CALIB || s_id == ScreenId::WIFI) && kTabs[i].id == ScreenId::SETTINGS);
         const uint16_t c = on ? theme::SEND : theme::META;
         const int16_t cx = i * w + w / 2;
         if (on) f.fillRoundRect(cx - 18, y0 + 3, 36, 14, 7, theme::ROUND_HI);

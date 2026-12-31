@@ -1,5 +1,7 @@
 # Asistente de Voz Smart Home — ESP32-S3 (v4: pantalla + Jarvis)
 
+> **Para retomar el trabajo:** lee [`docs/CONTINUAR_MEJORAS.md`](docs/CONTINUAR_MEJORAS.md): estado, cómo compilar y probar, reglas y pendientes.
+
 La v3 entera (voz con «Jarvis», wit.ai, dispositivos en GPIO, web, MQTT) más:
 
 - **Pantalla táctil ILI9341** con cuatro pestañas, lo mismo que la web:
@@ -237,7 +239,9 @@ Requiere **core esp32 3.3.x** (ESP-SR no existe en 2.0.17). Arduino IDE, placa
 | **Flash Size** | **16MB (128Mb)** | la placa tiene 16 MB (`esptool flash_id`) |
 | **Partition Scheme** | **16M Flash (3MB APP/9.9MB FATFS)** | solo fija el tamaño máximo (3 MB); el reparto real lo pone el `partitions.csv` del sketch, que incluye la partición `model` |
 
-Librerías: **ArduinoJson 7**, **Adafruit MQTT Library**. ESP-SR, LittleFS y WebServer vienen en el core.
+Librerías: **ArduinoJson 7**, **Adafruit MQTT Library**, **Adafruit ILI9341** / **Adafruit GFX** y **PantallaUI** (en `Documentos/Arduino/libraries/PantallaUI`: la letra suavizada, los iconos y las formas de la pantalla, portados de la Calculadora_S3). ESP-SR, LittleFS y WebServer vienen en el core.
+
+**Novedades de la interfaz (v3.3 / v4.1):** letra DejaVu suavizada y proporcional en todas las pantallas, iconos vectoriales nuevos, Equipos como tarjetas (toque = encender/apagar, `›` o mantener pulsado = detalle, deslizador en vivo, colores de 26 px), y **Ajustes → Red WiFi** para elegir la red y escribir la contraseña en la pantalla (oculta, con ojo y teclado `#+=`). La red nueva se prueba antes de guardarla: si falla, la anterior sigue guardada. La conexión WiFi ya no bloquea `loop()` (antes hasta ~48 s con el router caído).
 
 ```
 # firmware

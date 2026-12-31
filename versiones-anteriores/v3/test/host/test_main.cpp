@@ -194,6 +194,8 @@ static void testKeyboard() {
     CHECK_EQ(l.key(0).y, 10 + kb::kTopPad + 1);
 }
 
+#include "test_ui_v33.h"
+
 /* ── Ajustes ────────────────────────────────────────────────────────── */
 
 static void testSettings() {
@@ -220,6 +222,8 @@ int main() {
     testWrap();
     testChatLog();
     testKeyboard();
+    testWrapPx();
+    testKeyboardExtra();
     testSettings();
     std::printf("\n%d OK / %d fallos\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
